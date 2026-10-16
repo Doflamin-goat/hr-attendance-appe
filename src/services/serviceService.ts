@@ -13,6 +13,9 @@ export type ServiceEvent = {
   location: string;
   purpose: string;
   remarks: string;
+  requestedBy: string;
+  authorizedBy: string;
+  approvedBy: string;
   status: ServiceStatus;
   employeeIds: string[];
   createdAt: string;
@@ -68,6 +71,9 @@ function mapEvent(row: Record<string, unknown>, employeeIds: string[]): ServiceE
     location: String(row.location ?? ""),
     purpose: String(row.purpose ?? ""),
     remarks: String(row.remarks ?? ""),
+    requestedBy: String(row.requested_by ?? ""),
+    authorizedBy: String(row.authorized_by ?? ""),
+    approvedBy: String(row.approved_by ?? ""),
     status: row.status === "completed" || row.status === "cancelled" ? row.status : "in_service",
     employeeIds,
     createdAt: String(row.created_at ?? ""),
@@ -100,6 +106,9 @@ export async function createServiceEvent(input: ServiceEventInput) {
     p_location: input.location || null,
     p_purpose: input.purpose || null,
     p_remarks: input.remarks || null,
+    p_requested_by: input.requestedBy || null,
+    p_authorized_by: input.authorizedBy || null,
+    p_approved_by: input.approvedBy || null,
     p_status: input.status,
   });
   if (error) throwServiceRpcError("save Service record", error);
@@ -119,6 +128,9 @@ export async function updateServiceEvent(id: string, input: ServiceEventInput) {
     p_location: input.location || null,
     p_purpose: input.purpose || null,
     p_remarks: input.remarks || null,
+    p_requested_by: input.requestedBy.trim(),
+    p_authorized_by: input.authorizedBy.trim(),
+    p_approved_by: input.approvedBy.trim(),
     p_status: input.status,
   });
   if (error) throwServiceRpcError("update Service record", error);

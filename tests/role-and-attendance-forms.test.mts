@@ -86,6 +86,29 @@ test("remaining leave presentation preserves entitlement, approved/pending total
   assert.equal(requestableLeaveBalance(0, 2400, 480), 0);
 });
 
+test("Service authorization fields are wired through the nullable RPC contract", () => {
+  const page = readFileSync(new URL("../src/pages/Service.tsx", import.meta.url), "utf8");
+  const service = readFileSync(new URL("../src/services/serviceService.ts", import.meta.url), "utf8");
+  const migration = readFileSync(new URL("../supabase/migrations/068_add_service_authorization_fields.sql", import.meta.url), "utf8");
+
+  for (const field of ["requestedBy", "authorizedBy", "approvedBy"]) {
+    assert.match(page, new RegExp(field));
+    assert.match(service, new RegExp(`p_${field.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`)}`));
+    assert.match(migration, new RegExp(field.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`)));
+  }
+  assert.match(page, /Service Authorization/);
+  assert.match(page, /md:grid-cols-3/);
+  assert.doesNotMatch(page, /placeholder="Salesman/);
+  assert.match(migration, /add column if not exists requested_by text/);
+  assert.match(migration, /add column if not exists authorized_by text/);
+  assert.match(migration, /add column if not exists approved_by text/);
+  assert.match(migration, /case when p_requested_by is null then old_event\.requested_by/);
+  assert.match(migration, /case when p_authorized_by is null then old_event\.authorized_by/);
+  assert.match(migration, /case when p_approved_by is null then old_event\.approved_by/);
+  assert.match(migration, /drop function if exists public\.create_service_event/);
+  assert.match(migration, /drop function if exists public\.update_service_event/);
+});
+
 test("ITC leave submission reserves pending minutes without changing approved arithmetic", () => {
   const page = readFileSync(new URL("../src/pages/Leave.tsx", import.meta.url), "utf8");
   const migration = readFileSync(new URL("../supabase/migrations/039_itc_leave_balance_and_undertime_details.sql", import.meta.url), "utf8");

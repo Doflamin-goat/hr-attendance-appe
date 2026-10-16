@@ -44,10 +44,11 @@ async function database() {
   await db.exec(migration("042_service_management_main_integration"));
   await db.exec(migration("043_fix_service_undertime_time_type"));
   await db.exec(migration("047_service_recycle_bin"));
-  await db.exec(fn("052_fix_itc_service_time_cast_and_lookup", "create_service_event"));
+  await db.exec(fn("063_fix_workspace_service_reference_and_main_late_matching", "create_service_event"));
   await db.exec(fn("052_fix_itc_service_time_cast_and_lookup", "delete_service_event"));
   await db.exec(fn("056_fix_itc_service_save_reconciliation", "update_service_event"));
   await db.exec(migration("059_wais_service_generated_attendance_reconciliation"));
+  await db.exec(migration("068_add_service_authorization_fields"));
   await db.exec(`insert into auth.users values ('${hr}');
     insert into public.profiles values ('${hr}','WAIS','HR'),('${uid(2)}','WAIS','Admin'),
       ('${uid(3)}','APP','HR'),('${uid(4)}','APP','Admin'),('${uid(5)}','WAIS',null);
@@ -284,4 +285,24 @@ test("059: actual MAIN SQL coverage, reversible effects and protected attendance
       assert.equal(await deleted(db,"absence",id),true);
     });
   } finally { await db.close(); }
+});
+
+test("068: Service authorization names persist, clear, and remain nullable", async () => {
+  const db = await database();
+  try {
+    const created = await db.query<{ id: string }>(`select public.create_service_event(
+      'SR-9001','WAIS',$1,$2,ARRAY[$3::uuid],'Client','Location','Inspection','Notes','completed',
+      'Salesman','Management','Director') id`, [stamp(day,"08:00"), stamp(day,"17:00"), employee]);
+    const id = created.rows[0].id;
+    assert.deepEqual((await db.query("select requested_by,authorized_by,approved_by from public.service_events where id=$1", [id])).rows,
+      [{ requested_by: "Salesman", authorized_by: "Management", approved_by: "Director" }]);
+
+    await db.query(`select public.update_service_event($1,'SR-9001','WAIS',$2,$3,ARRAY[$4::uuid],
+      'Client','Location','Inspection','Notes','completed',NULL,'',' ')`,
+      [id, stamp(day,"08:00"), stamp(day,"17:00"), employee]);
+    assert.deepEqual((await db.query("select requested_by,authorized_by,approved_by from public.service_events where id=$1", [id])).rows,
+      [{ requested_by: "Salesman", authorized_by: null, approved_by: null }]);
+  } finally {
+    await db.close();
+  }
 });
