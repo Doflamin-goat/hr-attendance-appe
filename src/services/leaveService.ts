@@ -1,7 +1,8 @@
 import { supabase } from "../lib/supabase";
 import type { Workspace } from "./employeeService";
 
-export type LeaveStatus = "pending" | "approved" | "rejected";
+export type LeaveStatus = "pending" | "approved" | "rejected" | "cancelled";
+export type LeaveType = "SIL" | "VL";
 export type AttendanceClassification = "excused" | "unexcused";
 
 export type LeaveRequest = {
@@ -16,12 +17,15 @@ export type LeaveRequest = {
   informedParties: string[];
   reason: string;
   status: LeaveStatus;
+  leaveType: LeaveType;
   attendanceClassification: AttendanceClassification | null;
   submittedBy: string;
   submittedAt: string;
   reviewedBy: string | null;
   reviewedAt: string | null;
   reviewRemarks: string | null;
+  isDeleted: boolean;
+  deletedReason: string | null;
 };
 
 export type EmployeeLeaveAdjustment = {
@@ -34,6 +38,12 @@ export type EmployeeLeaveAdjustment = {
   createdBy: string;
   createdAt: string;
   updatedAt: string;
+};
+
+export type EmployeeVLEntitlement = {
+  employeeId: string;
+  leaveYear: number;
+  entitlementUnits: number;
 };
 
 function requireClient() {
@@ -57,19 +67,58 @@ function mapLeave(row: Record<string, unknown>): LeaveRequest {
     durationMinutes: Number(row.duration_minutes),
     informedParties: Array.isArray(row.informed_parties) ? row.informed_parties.filter((item): item is string => typeof item === "string") : [],
     reason: String(row.reason),
-    status: row.status as LeaveStatus,
+    status: row.is_deleted === true && row.deleted_reason === "leave_request_cancelled" ? "cancelled" : row.status as LeaveStatus,
+    leaveType: row.leave_type === "VL" ? "VL" : "SIL",
     attendanceClassification: row.attendance_classification === "excused" || row.attendance_classification === "unexcused" ? row.attendance_classification : null,
     submittedBy: String(row.submitted_by),
     submittedAt: String(row.submitted_at),
     reviewedBy: row.reviewed_by == null ? null : String(row.reviewed_by),
     reviewedAt: row.reviewed_at == null ? null : String(row.reviewed_at),
     reviewRemarks: row.review_remarks == null ? null : String(row.review_remarks),
+    isDeleted: row.is_deleted === true,
+    deletedReason: row.deleted_reason == null ? null : String(row.deleted_reason),
   };
+}
+
+export async function listEmployeeVLEntitlements(workspace: Workspace): Promise<EmployeeVLEntitlement[]> {
+  const { data, error } = await requireClient().from("employee_vl_entitlements")
+    .select("employee_id, leave_year, entitlement_units").eq("workspace", workspace);
+  throwServiceError(error, "Could not load VL entitlements.");
+  return (data ?? []).map((row) => ({
+    employeeId: String(row.employee_id),
+    leaveYear: Number(row.leave_year),
+    entitlementUnits: Number(row.entitlement_units),
+  }));
+}
+
+export async function setEmployeeVLEntitlement(employeeId: string, leaveYear: number, entitlementUnits: number) {
+  const { error } = await requireClient().rpc("set_employee_vl_entitlement", {
+    p_employee_id: employeeId,
+    p_leave_year: leaveYear,
+    p_entitlement_units: entitlementUnits,
+  });
+  throwServiceError(error, "Could not set VL entitlement.");
 }
 
 export async function listLeaveRequests(workspace: Workspace): Promise<LeaveRequest[]> {
   const { data, error } = await requireClient().from("leave_requests").select("*").eq("workspace", workspace).eq("is_deleted", false).order("leave_date", { ascending: false });
   throwServiceError(error, "Could not load leave requests.");
+  return (data ?? []).map((row) => mapLeave(row));
+}
+
+export async function listCancelledLeaveRequests(workspace: Workspace): Promise<LeaveRequest[]> {
+  const { data, error } = await requireClient().from("leave_requests").select("*")
+    .eq("workspace", workspace).eq("is_deleted", true)
+    .eq("deleted_reason", "leave_request_cancelled")
+    .order("leave_date", { ascending: false });
+  throwServiceError(error, "Could not load cancelled leave history.");
+  return (data ?? []).map((row) => mapLeave(row));
+}
+
+export async function listLeaveHistoryRequests(workspace: Workspace): Promise<LeaveRequest[]> {
+  const { data, error } = await requireClient().from("leave_requests").select("*")
+    .eq("workspace", workspace).order("leave_date", { ascending: false });
+  throwServiceError(error, "Could not load complete leave history.");
   return (data ?? []).map((row) => mapLeave(row));
 }
 
@@ -115,15 +164,17 @@ export async function submitLeaveRequest(input: {
   startTime: string;
   endTime: string;
   durationMinutes: number;
+  leaveType: LeaveType;
   informedParties: string[];
   reason: string;
 }) {
-  const { data, error } = await requireClient().rpc("submit_leave_request", {
+  const { data, error } = await requireClient().rpc("submit_typed_leave_request", {
     p_employee_id: input.employeeId,
     p_leave_date: input.leaveDate,
     p_start_time: input.startTime,
     p_end_time: input.endTime,
     p_duration_minutes: input.durationMinutes,
+    p_leave_type: input.leaveType,
     p_informed: input.informedParties,
     p_reason: input.reason,
   });

@@ -17,6 +17,7 @@ import { Privacy } from "../pages/Privacy";
 import { Contact } from "../pages/Contact";
 import { AttendanceRecords } from "../pages/AttendanceRecords";
 import { Service } from "../pages/Service";
+import { PaidRest } from "../pages/PaidRest";
 
 export const router = createBrowserRouter([
   {
@@ -45,6 +46,7 @@ export const router = createBrowserRouter([
       { path: "undertime", element: <ProtectedRoute allowedRoles={["HR"]}><Undertime /></ProtectedRoute> },
       { path: "half-day", element: <ProtectedRoute allowedRoles={["HR"]}><HalfDay /></ProtectedRoute> },
       { path: "service", element: <ProtectedRoute allowedRoles={["Admin", "HR"]}><Service /></ProtectedRoute> },
+      { path: "service/paid-rest", element: <ProtectedRoute allowedRoles={["Admin", "HR"]}><PaidRest /></ProtectedRoute> },
       { path: "recycle-bin", element: <ProtectedRoute allowedRoles={["HR"]}><RecycleBin /></ProtectedRoute> },
       { path: "approvals", element: <ProtectedRoute allowedRoles={["Admin"]}><AdminApprovals /></ProtectedRoute> },
     ],

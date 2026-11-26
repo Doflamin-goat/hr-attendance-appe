@@ -109,17 +109,15 @@ test("Service authorization fields are wired through the nullable RPC contract",
   assert.match(migration, /drop function if exists public\.update_service_event/);
 });
 
-test("ITC leave submission reserves pending minutes without changing approved arithmetic", () => {
+test("ITC leave submission reserves the selected SIL or VL bucket", () => {
   const page = readFileSync(new URL("../src/pages/Leave.tsx", import.meta.url), "utf8");
-  const migration = readFileSync(new URL("../supabase/migrations/039_itc_leave_balance_and_undertime_details.sql", import.meta.url), "utf8");
-  assert.match(page, /requestableLeaveBalanceUnitsForRecords\(/);
-  assert.match(page, /No leave balance remaining for this employee/);
+  const migration = readFileSync(new URL("../supabase/migrations/075_sil_vl_leave_absence_protection.sql", import.meta.url), "utf8");
+  assert.match(page, /leaveBucketTotals\(employeeRequests, requestYear, form\.leaveType/);
+  assert.match(page, /This employee has no VL entitlement/);
+  assert.match(page, /No \$\{form\.leaveType\} balance remaining for this employee/);
   assert.match(page, /Requested leave exceeds the available balance/);
-  assert.match(migration, /status='pending'[\s\S]*?pending_minutes/);
-  assert.match(migration, /available=2400\+coalesce\(adjustment,0\)-approved_minutes-pending_minutes/);
-  assert.match(migration, /if available<=0 then raise exception 'No leave balance remaining/);
-  assert.match(migration, /if p_duration_minutes>available then raise exception/);
-  assert.doesNotMatch(migration, /update public\.employee_leave_adjustments/);
+  assert.match(migration, /leave_type=p_leave_type and status='pending'/);
+  assert.match(migration, /request_units>capacity_units-approved_units-pending_units/);
 });
 
 test("Service edit timestamp round-trip preserves Manila wall time and seconds without drift", () => {
@@ -894,14 +892,16 @@ test("MAIN rejected leave counts are employee, year, workspace, and active-recor
   assert.equal(calculateAnnualLeaveTotals([{ leaveDate: "2026-01-02", status: "rejected", durationMinutes: 480 }], 2026, 0).remaining, ANNUAL_LEAVE_ENTITLEMENT_MINUTES);
 });
 
-test("Rejected Requests is MAIN-only in HR and Admin Leave registries", () => {
+test("Leave registry shows SIL and VL balances while preserving rejected history", () => {
   const registry = readFileSync(new URL("../src/components/leave/LeaveRegistry.tsx", import.meta.url), "utf8");
   const leave = readFileSync(new URL("../src/pages/Leave.tsx", import.meta.url), "utf8");
   const admin = readFileSync(new URL("../src/components/leave/AdminLeaveApprovals.tsx", import.meta.url), "utf8");
-  assert.match(registry, /showRejectedRequests && <th[^>]*>Rejected Requests/);
-  assert.match(registry, /countRejectedLeaveRequests/);
-  assert.match(leave, /showRejectedRequests=\{hrScope === "MAIN"\}/);
-  assert.match(admin, /showRejectedRequests=\{hrScope === "MAIN"\}/);
+  assert.match(registry, />SIL Leave<\/th>/);
+  assert.match(registry, />VL Leave<\/th>/);
+  assert.doesNotMatch(registry, />Annual Entitlement<\/th>|>Remaining Leave<\/th>/);
+  assert.match(registry, /cancelledRequests/);
+  assert.match(leave, /cancelledRequests=\{cancelledRequests\}/);
+  assert.match(admin, /cancelledRequests=\{cancelledRequests\}/);
 });
 
 test("MAIN exemption history filters and summaries compose without changing records", () => {
@@ -1001,37 +1001,104 @@ test("leave informed-person validation uses selected chips instead of the search
   assert.match(page, /informedParties: form\.informed/);
 });
 
-test("leave registry starts from all active employees and keeps request history real", () => {
+test("leave registry starts from active employees and opens real request history in a modal", () => {
   const page = readFileSync(new URL("../src/pages/Leave.tsx", import.meta.url), "utf8");
   const admin = readFileSync(new URL("../src/components/leave/AdminLeaveApprovals.tsx", import.meta.url), "utf8");
   const registry = readFileSync(new URL("../src/components/leave/LeaveRegistry.tsx", import.meta.url), "utf8");
+  const service = readFileSync(new URL("../src/services/leaveService.ts", import.meta.url), "utf8");
+  const modal = readFileSync(new URL("../src/components/leave/LeaveHistoryModal.tsx", import.meta.url), "utf8");
   assert.match(page, /employees=\{activeEmployees\}/);
   assert.match(page, /canEditAdjustments/);
   assert.match(admin, /employees=\{activeEmployees\}/);
   assert.doesNotMatch(admin, /canEditAdjustments/);
   assert.match(registry, /employees\.filter/);
-  assert.match(registry, /selectedHistory = requests\.filter/);
+  assert.match(registry, /selectedHistory = historyRequests\.filter\(\(item\) => item\.employeeId === selectedId\)/);
+  assert.match(registry, /years = useMemo[\s\S]*?historyRequests\.map/);
+  assert.match(page, /historyRequests=\{historyRequests\}/);
+  assert.match(admin, /historyRequests=\{historyRequests\}/);
+  assert.match(service, /export async function listLeaveHistoryRequests\(workspace: Workspace\)/);
+  const historyQuery = service.slice(service.indexOf("export async function listLeaveHistoryRequests"), service.indexOf("export async function listEmployeeLeaveAdjustments"));
+  assert.match(historyQuery, /\.eq\("workspace", workspace\)/);
+  assert.doesNotMatch(historyQuery, /\.eq\("is_deleted"|\.eq\("status"|leave_type/);
+  assert.match(service, /leaveType: row\.leave_type === "VL" \? "VL" : "SIL"/);
+  assert.match(page, /setHistoryRequests\(allHistory\);[\s\S]*?try \{[\s\S]*?listEmployeeVLEntitlements\(workspace\)/);
+  assert.match(admin, /setHistoryRequests\(allHistory\);[\s\S]*?try \{[\s\S]*?listEmployeeVLEntitlements\(workspace\)/);
+  assert.match(registry, /vlEntitlementsUnavailable \? <span[^>]*>Unavailable<\/span>/);
   assert.match(registry, /employee\.employer/);
   assert.doesNotMatch(registry, />Prior Used Leave</);
   assert.doesNotMatch(registry, />Reviewer</);
   assert.doesNotMatch(registry, /item\.reviewedBy/);
-  assert.match(registry, /value\.approvedUnits > 0 \? formatLeaveNormalizedUnits\(value\.approvedUnits\) : ""/);
-  assert.match(registry, /value\.pendingUnits > 0 \? formatLeaveNormalizedUnits\(value\.pendingUnits\) : ""/);
+  assert.match(registry, /<LeaveHistoryModal/);
+  assert.match(registry, /value\.sil\.remainingUnits/);
+  assert.match(registry, /value\.vl\.remainingUnits/);
   assert.doesNotMatch(admin, /Submitted by:/);
-  assert.match(registry, /Edit Remaining Leave/);
+  assert.match(registry, /Edit SIL Leave/);
   assert.doesNotMatch(registry, /Opening\/Prior Leave Used/);
-  assert.match(registry, /Cancel Request/);
-  assert.match(registry, />Remove</);
+  assert.match(modal, /Cancel Request/);
+  assert.match(modal, /: "Remove"/);
+  assert.match(modal, /title="Leave History"/);
+  assert.match(modal, /compact compactContent/);
+  assert.match(modal, /All decisions/);
+  assert.match(modal, /summary className=.*Details/);
+  assert.match(modal, /item\.reviewRemarks/);
 });
 
-test("remaining leave editor uses labeled balance fields without remarks", () => {
+test("SIL editor retains labeled balance fields without remarks", () => {
   const registry = readFileSync(new URL("../src/components/leave/LeaveRegistry.tsx", import.meta.url), "utf8");
-  const editor = registry.match(/Edit Remaining Leave[\s\S]*?Save Remaining Leave/)?.[0] ?? "";
+  const editor = registry.match(/Edit SIL Leave[\s\S]*?Save SIL Balance/)?.[0] ?? "";
   assert.match(editor, /label="Employee Name"/);
   assert.match(editor, /label="Days"/);
   assert.match(editor, /label="Hours"/);
   assert.match(editor, /label="Minutes"/);
   assert.doesNotMatch(editor, /Remarks/);
+});
+
+test("VL editor edits saved total entitlement without overwriting unavailable data", () => {
+  const registry = readFileSync(new URL("../src/components/leave/LeaveRegistry.tsx", import.meta.url), "utf8");
+  const editor = registry.match(/Edit VL Leave[\s\S]*?Save VL Entitlement/)?.[0] ?? "";
+  assert.match(registry, /onClick=\{\(\) => \{ setFeedback\(null\); setActiveEditor\("sil"\); \}\}>Edit SIL/);
+  assert.match(registry, /onClick=\{\(\) => \{ setFeedback\(null\); setActiveEditor\("vl"\); \}\}>Edit VL/);
+  assert.match(registry, /activeEditor === "sil" && <ServiceModal compact compactContent title="Edit SIL Leave"/);
+  assert.match(registry, /activeEditor === "vl" && <ServiceModal compact compactContent title="Edit VL Leave"/);
+  assert.match(editor, /Total VL Entitlement/);
+  assert.match(editor, /label="Employee Name"/);
+  assert.match(editor, /label="Days"/);
+  assert.match(editor, /label="Hours"/);
+  assert.match(editor, /label="Minutes"/);
+  assert.match(editor, /totals\(id\)\.vlEntitlement \?\? 0/);
+  assert.match(editor, /vlEntitlementsUnavailable/);
+  assert.match(registry, /setEmployeeVLEntitlement\(vlEditingId, yearNumber/);
+  assert.match(registry, /setActiveEditor\(null\);/);
+  assert.match(registry, />Cancel<\/Button>/);
+});
+
+test("leave history modal is compact, scrollable, and keeps secondary information collapsed", () => {
+  const modal = readFileSync(new URL("../src/components/leave/LeaveHistoryModal.tsx", import.meta.url), "utf8");
+  const serviceModal = readFileSync(new URL("../src/components/ServiceModal.tsx", import.meta.url), "utf8");
+  assert.match(modal, /title="Leave History"/);
+  assert.match(modal, /All decisions/);
+  assert.match(modal, /value="pending"/);
+  assert.match(modal, /value="approved"/);
+  assert.match(modal, /value="rejected"/);
+  assert.match(modal, /value="cancelled"/);
+  assert.match(modal, /<details/);
+  assert.match(modal, /Cancel Request/);
+  assert.match(modal, /: "Remove"/);
+  assert.match(serviceModal, /max-h-\[80dvh\]/);
+  assert.match(serviceModal, /overflow-y-auto/);
+  assert.match(serviceModal, /sm:max-w-2xl/);
+});
+
+test("leave modal portals follow live theme state and use semantic theme tokens", () => {
+  const serviceModal = readFileSync(new URL("../src/components/ServiceModal.tsx", import.meta.url), "utf8");
+  const registry = readFileSync(new URL("../src/components/leave/LeaveRegistry.tsx", import.meta.url), "utf8");
+  const history = readFileSync(new URL("../src/components/leave/LeaveHistoryModal.tsx", import.meta.url), "utf8");
+  assert.match(serviceModal, /const \{ theme \} = useTheme\(\)/);
+  assert.match(serviceModal, /theme === "dark" \? "dark"/);
+  assert.match(serviceModal, /bg-white/);
+  assert.doesNotMatch(serviceModal, /dark:bg-slate-900|dark:text-slate-100/);
+  assert.doesNotMatch(registry, /dark:bg-slate-800|dark:text-slate-100/);
+  assert.doesNotMatch(history, /dark:bg-slate-800|dark:text-slate-100/);
 });
 
 test("Admin exemption history is searchable and pending cards use a subtle warning treatment", () => {
@@ -1811,7 +1878,7 @@ test("MAIN Leave classification stays independent from the leave decision", () =
   const migration = readFileSync(new URL("../supabase/migrations/032_main_leave_attendance_classification.sql", import.meta.url), "utf8");
   const service = readFileSync(new URL("../src/services/leaveService.ts", import.meta.url), "utf8");
   const admin = readFileSync(new URL("../src/components/leave/AdminLeaveApprovals.tsx", import.meta.url), "utf8");
-  const registry = readFileSync(new URL("../src/components/leave/LeaveRegistry.tsx", import.meta.url), "utf8");
+  const modal = readFileSync(new URL("../src/components/leave/LeaveHistoryModal.tsx", import.meta.url), "utf8");
 
   assert.match(migration, /attendance_classification text/);
   assert.match(migration, /p_classification not in \('excused','unexcused'\)/);
@@ -1823,8 +1890,8 @@ test("MAIN Leave classification stays independent from the leave decision", () =
   assert.match(admin, /Attendance Classification/);
   assert.match(admin, /Leave Decision/);
   assert.match(admin, /classification \|\| !decisions/);
-  assert.match(registry, /Attendance/);
-  assert.match(registry, /Not recorded/);
+  assert.match(modal, /Attendance/);
+  assert.match(modal, /Not recorded/);
 });
 
 test("ITC Leave keeps the existing review RPC path", () => {
@@ -1894,9 +1961,19 @@ test("MAIN Admin can view Attendance Records but cannot use HR actions", () => {
 
 test("Admin dashboard gates upload, export, and file history behind the HR role", () => {
   const dashboard = readFileSync(new URL("../src/pages/Dashboard.tsx", import.meta.url), "utf8");
-  assert.match(dashboard, /\{isHr && <Button[\s\S]*?Export Excel/);
+  assert.match(dashboard, /\{\(isHr \|\| role === "Admin"\) && <Button[\s\S]*?Export Excel/);
   assert.match(dashboard, /\{isHr && <>[\s\S]*?title="Imports & Reports"[\s\S]*?title="Uploaded Attendance Files"/);
-  assert.match(dashboard, /\{isHr && <StatCard[\s\S]*?label="Files Uploaded"/);
+  assert.doesNotMatch(dashboard, /label="Files Uploaded"/);
+  const pageHeader = dashboard.slice(dashboard.indexOf("<PageHeader"), dashboard.indexOf("<FilterToolbar"));
+  assert.doesNotMatch(pageHeader, /Upload Attendance/);
+  assert.match(dashboard, /label: "Upload Attendance"/);
+  assert.doesNotMatch(dashboard, /title="Supporting Metrics"/);
+  const lateAnalysis = dashboard.slice(dashboard.indexOf('title="Late Activity Analysis"'), dashboard.indexOf("{isHr && <>", dashboard.indexOf('title="Late Activity Analysis"')));
+  assert.match(lateAnalysis, /label="Late Incidents"/);
+  assert.match(lateAnalysis, /label="Employees Affected"/);
+  assert.match(lateAnalysis, /label="Late Minutes"/);
+  assert.match(lateAnalysis, /label="Repeat Offenders"/);
+  assert.doesNotMatch(lateAnalysis, /BarChart|Top 5 Most Frequent Lates/);
 });
 
 test("employee profile photos use Employee Master UUID paths and a private scoped bucket", () => {

@@ -23,8 +23,9 @@ export type DateExemptionRule = {
   id: string;
   workspace: Workspace;
   exemptionDate: string;
+  startTime?: string;
+  endTime?: string;
   reason: string;
-  note?: string;
   createdAt: string;
   isActive: boolean;
 };
@@ -347,6 +348,7 @@ export async function loadAttendanceData(workspace: Workspace) {
       sourceFileId,
       sourceFileName: record.source_file_name ?? "",
       minutesUndertime: record.minutes_undertime ?? undefined,
+      paidRestId: record.paid_rest_id == null ? undefined : String(record.paid_rest_id),
       reason: record.reason ?? undefined,
       informed: normalizeTextList(record.informed_to),
     };
@@ -440,13 +442,17 @@ export async function loadAttendanceData(workspace: Workspace) {
 async function tryUploadOriginalFile(
   workspace: Workspace,
   fileName: string,
-  file?: File | null
+  file?: File | null,
+  uploadId?: string
 ): Promise<string | null> {
   if (!supabase || !file) return null;
 
   try {
     const safeName = fileName.replace(/[^\w.-]+/g, "_");
-    const path = `${workspace}/${Date.now()}-${safeName}`;
+    // APP retries reuse the same object path. If SQL later fails ambiguously,
+    // leave this backup intact for retry or orphan review; never delete a
+    // possibly committed historical source file as automatic cleanup.
+    const path = `${workspace}/${uploadId ?? Date.now()}-${safeName}`;
 
     const { error } = await supabase.storage
       .from(ATTENDANCE_STORAGE_BUCKET)
@@ -459,6 +465,8 @@ async function tryUploadOriginalFile(
 
     if (error) {
       const message = error.message ?? String(error);
+      // A retry may find the backup written by the first attempt. Never replace it.
+      if (uploadId && /already exists|duplicate/i.test(message)) return path;
       const bucketMissing =
         /bucket not found/i.test(message) ||
         /the resource was not found/i.test(message);
@@ -487,23 +495,58 @@ async function tryUploadOriginalFile(
   }
 }
 
+export type ItcUploadPunch = { employeeId: string; workDate: string; timeIn: string };
+
 export async function saveUploadedAttendanceFile(
   workspace: Workspace,
   fileName: string,
   lateRecords: LateRecord[],
   generatedUndertimes: GeneratedUndertime[],
   generatedHalfDays: GeneratedHalfDay[],
-  originalFile?: File | null
+  originalFile?: File | null,
+  itcPunches: ItcUploadPunch[] = [],
+  uploadRequestId?: string
 ) {
   if (!supabase) {
     throw new Error("Supabase is not configured.");
+  }
+  if (workspace === "APP" && !uploadRequestId) {
+    throw new Error("An APP upload retry key is required.");
   }
 
   const storagePath = await tryUploadOriginalFile(
     workspace,
     fileName,
-    originalFile ?? null
+    originalFile ?? null,
+    workspace === "APP" ? uploadRequestId : undefined
   );
+
+  if (workspace === "APP") {
+    const { data, error } = await supabase.rpc("save_itc_attendance_upload", {
+      p_upload_id: uploadRequestId,
+      p_file_name: fileName,
+      p_storage_path: storagePath,
+      p_punches: itcPunches,
+      p_lates: lateRecords.map((record) => ({
+        employeeId: record.employeeId ?? null, employeeName: record.name,
+        workDate: toDbDate(record.date), timeIn: record.timeIn,
+        minutesLate: record.minutesLate, secondsLate: record.secondsLate,
+        totalSecondsLate: record.totalSecondsLate,
+      })),
+      p_undertimes: generatedUndertimes.map((record) => ({
+        employeeId: record.employeeId ?? null, employeeName: record.name,
+        workDate: toDbDate(record.date), timeIn: record.timeIn,
+        minutesUndertime: record.minutesUndertime ?? null,
+      })),
+      p_half_days: generatedHalfDays.map((record) => ({
+        employeeName: record.name, workDate: toDbDate(record.date),
+        period: record.period, reason: record.reason,
+        sourceTimeIn: record.sourceTimeIn,
+      })),
+    });
+    if (error) throw error;
+    return rowId(data);
+  }
 
   const insertPayload: Record<string, unknown> = {
     workspace,
@@ -568,6 +611,8 @@ export async function saveUploadedAttendanceFile(
       p_period: record.period,
       p_reason: record.reason,
       p_source_file_name: record.sourceFileName,
+      p_source_file_id: sourceFileId,
+      p_source_time_in: record.sourceTimeIn,
     });
     if (error) throw error;
   }
@@ -727,6 +772,7 @@ export type StagedHalfDayRecord = {
   sourceFileName: string | null;
   sourceTimeIn: string | null;
   sourceGeneratedUndertimeId: string | null;
+  paidRestId: string | null;
   canRestoreToUndertime: boolean;
 };
 
@@ -740,7 +786,7 @@ export async function loadStagedHalfDays(workspace: Workspace): Promise<StagedHa
   if (!supabase) throw new Error("Supabase is not configured.");
   const { data, error } = await supabase
     .from("half_day_records")
-    .select("id, employee_id, employee_name, work_date, absent_period, scheduled_start, scheduled_end, reason, source_type, source_file_name, source_time_in, source_generated_undertime_id")
+    .select("id, employee_id, employee_name, work_date, absent_period, scheduled_start, scheduled_end, reason, source_type, source_file_name, source_time_in, source_generated_undertime_id, paid_rest_id")
     .eq("workspace", workspace)
     .eq("is_deleted", false)
     .order("created_at", { ascending: false });
@@ -758,6 +804,7 @@ export async function loadStagedHalfDays(workspace: Workspace): Promise<StagedHa
     sourceFileName: item.source_file_name == null ? null : String(item.source_file_name),
     sourceTimeIn: item.source_time_in == null ? null : String(item.source_time_in),
     sourceGeneratedUndertimeId: item.source_generated_undertime_id == null ? null : String(item.source_generated_undertime_id),
+    paidRestId: item.paid_rest_id == null ? null : String(item.paid_rest_id),
     canRestoreToUndertime: false,
   }));
   const linkedIds = [...new Set(records.filter((record) => record.sourceType === "system_generated" && record.sourceGeneratedUndertimeId).map((record) => record.sourceGeneratedUndertimeId as string))];
@@ -948,18 +995,18 @@ export async function saveMainManualCheckin(recordId: string, checkinTime: strin
   if (error) throw error;
 }
 
-export async function createDateExemptionRule(input: { date: string; reason: string; note?: string }) {
+export async function createDateExemptionRule(input: { date: string; startTime: string; endTime: string; reason: string }) {
   if (!supabase) throw new Error("Supabase is not configured.");
-  const { data, error } = await supabase.rpc("create_date_exemption_rule", { p_date: input.date, p_reason: input.reason, p_note: input.note ?? null });
+  const { data, error } = await supabase.rpc("create_date_exemption_rule", { p_date: input.date, p_start_time: input.startTime, p_end_time: input.endTime, p_reason: input.reason, p_note: null });
   if (error) throw error;
   return rowId(data);
 }
 
 export async function listDateExemptionRules(workspace: Workspace): Promise<DateExemptionRule[]> {
   if (!supabase) throw new Error("Supabase is not configured.");
-  const { data, error } = await supabase.from("date_exemption_rules").select("id, workspace, exemption_date, reason, note, created_at, is_active").eq("workspace", workspace).order("exemption_date", { ascending: false });
+  const { data, error } = await supabase.from("date_exemption_rules").select("id, workspace, exemption_date, start_time, end_time, reason, created_at, is_active").eq("workspace", workspace).order("exemption_date", { ascending: false });
   if (error) throw error;
-  return (data ?? []).map((item) => ({ id: rowId(item.id), workspace: item.workspace as Workspace, exemptionDate: String(item.exemption_date), reason: String(item.reason), note: item.note ?? undefined, createdAt: String(item.created_at), isActive: item.is_active !== false }));
+  return (data ?? []).map((item) => ({ id: rowId(item.id), workspace: item.workspace as Workspace, exemptionDate: String(item.exemption_date), startTime: item.start_time ?? undefined, endTime: item.end_time ?? undefined, reason: String(item.reason), createdAt: String(item.created_at), isActive: item.is_active !== false }));
 }
 
 export async function disableDateExemptionRule(id: string) {
@@ -1056,6 +1103,53 @@ export async function deleteExemptionRecord(
     .eq("id", id)
     .eq("is_deleted", false);
 
+  if (error) throw error;
+}
+
+export async function deleteLinkedExemptionsForUpload(
+  workspace: Workspace,
+  ids: string[],
+  batchId: string
+) {
+  if (!supabase) throw new Error("Supabase is not configured.");
+  const uniqueIds = [...new Set(ids)];
+  if (uniqueIds.length === 0) return;
+
+  const deletedBy = await getCurrentUserId();
+  const patch = buildSoftDeletePatch(
+    { batchId, reason: "uploaded_file_linked_exemptions_deleted" },
+    deletedBy
+  );
+  const { data, error } = await supabase
+    .from("exemptions")
+    .update(patch)
+    .eq("workspace", workspace)
+    .eq("is_deleted", false)
+    .in("id", uniqueIds)
+    .select("id");
+
+  if (error) throw error;
+  if ((data ?? []).length !== uniqueIds.length) {
+    await restoreLinkedExemptionsForUpload(workspace, (data ?? []).map((row) => rowId(row.id)), batchId);
+    throw new Error("Some linked exemption records changed before the upload could be removed. No linked exemptions were left in Trash.");
+  }
+}
+
+export async function restoreLinkedExemptionsForUpload(
+  workspace: Workspace,
+  ids: string[],
+  batchId: string
+) {
+  if (!supabase) throw new Error("Supabase is not configured.");
+  if (ids.length === 0) return;
+  const restoredBy = await getCurrentUserId();
+  const { error } = await supabase
+    .from("exemptions")
+    .update(buildRestorePatch(restoredBy))
+    .eq("workspace", workspace)
+    .eq("is_deleted", true)
+    .eq("deleted_batch_id", batchId)
+    .in("id", ids);
   if (error) throw error;
 }
 
@@ -1327,6 +1421,7 @@ export type DeletedUploadedFileRow = DeletedRecord<{
   uploadedAt: string;
   lateCount: number;
   undertimeCount: number;
+  exemptionCount: number;
   storagePath: string | null;
 }>;
 
@@ -1402,7 +1497,7 @@ export async function loadDeletedAttendanceData(
       .order("deleted_at", { ascending: false }),
     supabase
       .from("late_records")
-      .select("source_file_id")
+      .select("id, source_file_id, deleted_batch_id")
       .eq("workspace", workspace)
       .eq("is_deleted", true)
       .eq("removed_from_recycle_bin", false),
@@ -1472,6 +1567,25 @@ export async function loadDeletedAttendanceData(
     undertimeCountByFile.set(key, (undertimeCountByFile.get(key) ?? 0) + 1);
   });
 
+  const batchByFileId = new Map<string, string | null>(
+    (filesResult.data ?? []).map((file) => [rowId(file.id), file.deleted_batch_id ?? null])
+  );
+  const sourceLateById = new Map<string, { fileId: string; batchId: string | null }>(
+    (latesResult.data ?? []).map((row) => [rowId(row.id), {
+      fileId: rowId(row.source_file_id),
+      batchId: row.deleted_batch_id ?? null,
+    }])
+  );
+  const exemptionCountByFile = new Map<string, number>();
+  const bundledExemptionIds = new Set<string>();
+  (exemptionsResult.data ?? []).forEach((exemption) => {
+    if (exemption.late_record_id == null || exemption.deleted_batch_id == null) return;
+    const source = sourceLateById.get(rowId(exemption.late_record_id));
+    if (!source || source.batchId !== exemption.deleted_batch_id || batchByFileId.get(source.fileId) !== source.batchId) return;
+    exemptionCountByFile.set(source.fileId, (exemptionCountByFile.get(source.fileId) ?? 0) + 1);
+    bundledExemptionIds.add(rowId(exemption.id));
+  });
+
   const uploadedFiles: DeletedUploadedFileRow[] = (filesResult.data ?? []).map(
     (file) => {
       const id = rowId(file.id);
@@ -1483,6 +1597,7 @@ export async function loadDeletedAttendanceData(
           file.uploaded_at ?? file.created_at ?? new Date().toISOString(),
         lateCount: lateCountByFile.get(id) ?? 0,
         undertimeCount: undertimeCountByFile.get(id) ?? 0,
+        exemptionCount: exemptionCountByFile.get(id) ?? 0,
         storagePath: file.storage_path ?? null,
         deletedAt: file.deleted_at ?? null,
         deletedReason: file.deleted_reason ?? null,
@@ -1494,6 +1609,7 @@ export async function loadDeletedAttendanceData(
   const manualHrRecords: DeletedManualHrRow[] = [];
 
   (exemptionsResult.data ?? []).forEach((item) => {
+    if (bundledExemptionIds.has(rowId(item.id))) return;
     manualHrRecords.push({
       id: rowId(item.id),
       type: "exemption",

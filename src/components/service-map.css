@@ -1,0 +1,89 @@
+.service-map {
+  --service-map-ocean-center: #f5f9fd;
+  --service-map-ocean-edge: #e5eef7;
+  --service-map-border: #cbd8e5;
+  --service-map-sea-label: #496987;
+  --service-map-sea-halo: rgba(237, 245, 252, 0.84);
+  --service-map-panel: rgba(255, 255, 255, 0.96);
+  --service-map-panel-border: #cbd8e5;
+  --service-map-panel-text: #334155;
+  --service-map-panel-heading: #0f172a;
+  --service-map-province-zero: #dbe7f2;
+  --service-map-province-one: #bddcf6;
+  --service-map-province-few: #83c5f4;
+  --service-map-province-several: #459de3;
+  --service-map-province-many: #20b8e9;
+  --service-map-province-zero-active: #b9d7ed;
+  --service-map-province-one-active: #93caff;
+  --service-map-province-few-active: #58adf2;
+  --service-map-province-several-active: #217fd0;
+  --service-map-province-many-active: #00a8df;
+  --service-map-outline: #8399b0;
+  --service-map-outline-served: #4c8dbb;
+  --service-map-outline-active: #075ca3;
+  border-color: var(--service-map-border);
+  background: radial-gradient(ellipse at 51% 46%, var(--service-map-ocean-center), var(--service-map-ocean-edge) 78%);
+}
+
+.dark .service-map {
+  --service-map-ocean-center: #17345a;
+  --service-map-ocean-edge: #07111f;
+  --service-map-border: #26364d;
+  --service-map-sea-label: #9db5d3;
+  --service-map-sea-halo: rgba(7, 17, 31, 0.82);
+  --service-map-panel: rgba(12, 23, 40, 0.96);
+  --service-map-panel-border: #3a506d;
+  --service-map-panel-text: #c8d7eb;
+  --service-map-panel-heading: #f8fbff;
+  --service-map-province-zero: #101d34;
+  --service-map-province-one: #173f70;
+  --service-map-province-few: #1e64a5;
+  --service-map-province-several: #2588d1;
+  --service-map-province-many: #44c5ef;
+  --service-map-province-zero-active: #1c3d67;
+  --service-map-province-one-active: #2561a0;
+  --service-map-province-few-active: #3288ce;
+  --service-map-province-several-active: #43afe7;
+  --service-map-province-many-active: #80e0ff;
+  --service-map-outline: #405673;
+  --service-map-outline-served: #5597ca;
+  --service-map-outline-active: #a5ecff;
+}
+
+.service-map__sea-label {
+  fill: var(--service-map-sea-label);
+  opacity: 0.88;
+  paint-order: stroke;
+  stroke: var(--service-map-sea-halo);
+  stroke-linejoin: round;
+  stroke-width: 3px;
+}
+
+.service-map__controls,
+.service-map__legend,
+.service-map__tooltip {
+  color: var(--service-map-panel-text);
+  background-color: var(--service-map-panel);
+  border-color: var(--service-map-panel-border);
+}
+
+.service-map__controls button {
+  color: var(--service-map-panel-text);
+  border-color: var(--service-map-panel-border);
+}
+
+.service-map__controls button:hover {
+  background-color: color-mix(in srgb, var(--service-map-province-one) 22%, transparent);
+}
+
+.service-map__tooltip strong {
+  color: var(--service-map-panel-heading);
+}
+
+.service-map__legend-title {
+  color: #315879;
+}
+
+.dark .service-map__legend-title {
+  color: #b3c9e4;
+}

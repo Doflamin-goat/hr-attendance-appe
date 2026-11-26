@@ -17,6 +17,7 @@ type Props = {
     label: string;
   };
   className?: string;
+  onClick?: () => void;
 };
 
 const iconTones: Record<Tone, string> = {
@@ -104,6 +105,7 @@ export function StatCard({
   accent = false,
   trend,
   className = "",
+  onClick,
 }: Props) {
   const isSm = size === "sm";
   const pad = isSm ? "p-4" : "p-5";
@@ -115,7 +117,11 @@ export function StatCard({
 
   return (
     <div
-      className={`group relative bg-white rounded-xl border border-slate-200 shadow-[0_1px_2px_rgba(15,23,42,0.04)] hover:border-slate-300 hover:shadow-[0_8px_20px_rgba(15,23,42,0.08)] hover:-translate-y-0.5 transition-all duration-200 overflow-hidden ${pad} ${className}`}
+      role={onClick ? "button" : undefined}
+      tabIndex={onClick ? 0 : undefined}
+      onClick={onClick}
+      onKeyDown={onClick ? (event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onClick(); } } : undefined}
+      className={`group relative bg-white rounded-xl border border-slate-200 shadow-[0_1px_2px_rgba(15,23,42,0.04)] hover:border-slate-300 hover:shadow-[0_8px_20px_rgba(15,23,42,0.08)] hover:-translate-y-0.5 transition-all duration-200 overflow-hidden ${onClick ? "cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500" : ""} ${pad} ${className}`}
     >
       {accent && (
         <span

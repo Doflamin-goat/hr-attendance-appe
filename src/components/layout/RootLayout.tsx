@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   LayoutDashboard,
   Clock,
@@ -7,7 +8,6 @@ import {
   Timer,
   Bell,
   Users,
-  AlertTriangle,
   CheckCheck,
   CalendarRange,
   LogOut,
@@ -17,12 +17,10 @@ import {
   Trash2,
   ClipboardCheck,
   Palmtree,
-  CheckCircle2,
-  XCircle,
   ListChecks,
-  PanelLeftClose,
-  PanelLeftOpen,
   BriefcaseBusiness,
+  PanelLeft,
+  Check,
 } from "lucide-react";
 import { Link, Outlet, useLocation } from "react-router";
 import { useAttendance } from "../../context/AttendanceContext";
@@ -31,6 +29,7 @@ import { ThemeToggle } from "../ui";
 import { loadAttendanceNotifications, type AttendanceNotification } from "../../services/notificationService";
 import { WattsIcon } from "../branding/WattsIcon";
 import { AppFooter } from "./AppFooter";
+import { approvalNotificationSeenId, hasNewUnreadNotification, notificationBadgeLabel, notificationSeenKey, readSeenNotificationIds, saveSeenNotificationIds, unseenNotificationIds } from "../../utils/notificationAnimation";
 
 type NavItem = {
   name: string;
@@ -43,51 +42,38 @@ type NavItem = {
 const navigation: NavItem[] = [
   { name: "Dashboard", href: "/", icon: LayoutDashboard },
   { name: "Employees", href: "/employees", icon: Users },
-  { name: "Attendance Records", href: "/attendance-records", icon: ListChecks, roles: ["Admin", "HR"], mainOnly: true },
-  { name: "Late Records", href: "/lates", icon: Clock, roles: ["Admin", "HR"] },
-  { name: "Exemptions", href: "/exemptions", icon: ShieldCheck, roles: ["Admin", "HR"] },
-  { name: "Absences", href: "/absences", icon: UserX, roles: ["HR"] },
-  { name: "Leave", href: "/leave", icon: Palmtree, roles: ["HR"] },
+  { name: "Late", href: "/lates", icon: Clock, roles: ["Admin", "HR"] },
   { name: "Undertime", href: "/undertime", icon: Timer, roles: ["HR"] },
   { name: "Half-Day", href: "/half-day", icon: CalendarRange, roles: ["HR"] },
-  { name: "Service", href: "/service", icon: BriefcaseBusiness, roles: ["Admin", "HR"] },
-  { name: "Recycle Bin", href: "/recycle-bin", icon: Trash2, roles: ["HR"] },
+  { name: "Absences", href: "/absences", icon: UserX, roles: ["HR"] },
+  { name: "Exemptions", href: "/exemptions", icon: ShieldCheck, roles: ["Admin", "HR"] },
+  { name: "Leave", href: "/leave", icon: Palmtree, roles: ["HR"] },
+  { name: "Attendance Records", href: "/attendance-records", icon: ListChecks, roles: ["Admin", "HR"], mainOnly: true },
   { name: "Approvals", href: "/approvals", icon: ClipboardCheck, roles: ["Admin"] },
   { name: "Absence Records", href: "/absence-records", icon: UserX, roles: ["Admin"] },
+  { name: "Service", href: "/service", icon: BriefcaseBusiness, roles: ["Admin", "HR"] },
+  { name: "Recycle Bin", href: "/recycle-bin", icon: Trash2, roles: ["HR"] },
 ];
 
 const navigationGroups = [
-  { label: "Overview", items: navigation.filter((item) => ["/", "/employees", "/attendance-records", "/lates"].includes(item.href)) },
-  { label: "Attendance Management", items: navigation.filter((item) => ["/exemptions", "/absences", "/leave", "/undertime", "/half-day", "/service", "/approvals", "/absence-records"].includes(item.href)) },
+  { label: "Overview", items: navigation.filter((item) => ["/", "/employees"].includes(item.href)) },
+  { label: "Attendance Management", items: navigation.filter((item) => ["/lates", "/undertime", "/half-day", "/absences", "/exemptions", "/leave", "/attendance-records", "/approvals", "/absence-records"].includes(item.href)) },
+  { label: "Service Management", items: navigation.filter((item) => item.href === "/service") },
   { label: "System", items: navigation.filter((item) => item.href === "/recycle-bin") },
 ];
 
-const SIDEBAR_STORAGE_KEY = "watts-sidebar-collapsed";
 const APP_SHELL_HEADER_HEIGHT = "h-14";
+const SIDEBAR_MODE_KEY = "watts-sidebar-mode";
+type SidebarMode = "expanded" | "collapsed" | "hover";
 
-function readSidebarCollapsed() {
-  if (typeof window === "undefined") return false;
+function readSidebarMode(): SidebarMode {
+  if (typeof window === "undefined") return "hover";
   try {
-    return window.localStorage.getItem(SIDEBAR_STORAGE_KEY) === "true";
+    const saved = window.localStorage.getItem(SIDEBAR_MODE_KEY);
+    return saved === "expanded" || saved === "collapsed" || saved === "hover" ? saved : "hover";
   } catch {
-    return false;
+    return "hover";
   }
-}
-
-function formatMonthLabel(monthKey: string) {
-  if (monthKey === "all") return "All Months";
-  const [year, month] = monthKey.split("-");
-  const date = new Date(Number(year), Number(month) - 1, 1);
-  return date.toLocaleDateString("en-US", { month: "long", year: "numeric" });
-}
-
-function formatDayLabel(dayValue: string) {
-  if (dayValue === "all") return "All Dates";
-  return new Date(dayValue).toLocaleDateString("en-US", {
-    month: "long",
-    day: "2-digit",
-    year: "numeric",
-  });
 }
 
 type SidebarContentProps = {
@@ -111,32 +97,139 @@ function SidebarContent({
   onNavigate,
   collapsed = false,
 }: SidebarContentProps) {
+  const serviceSubmenuId = useId();
+  const profileButtonRef = useRef<HTMLButtonElement>(null);
+  const profilePopoverRef = useRef<HTMLDivElement>(null);
+  const profileLogoutRef = useRef<HTMLButtonElement>(null);
+  const [profilePopoverOpen, setProfilePopoverOpen] = useState(false);
+  const [profilePopoverPosition, setProfilePopoverPosition] = useState({ top: 8, left: 72 });
+  const onServiceRoute = pathname === "/service" || pathname.startsWith("/service/");
+  const [isServiceOpen, setIsServiceOpen] = useState(onServiceRoute);
+
+  useLayoutEffect(() => {
+    if (!profilePopoverOpen || !collapsed) return;
+    const positionPopover = () => {
+      const anchor = profileButtonRef.current?.getBoundingClientRect();
+      const popover = profilePopoverRef.current?.getBoundingClientRect();
+      if (!anchor || !popover) return;
+      setProfilePopoverPosition({
+        top: Math.max(8, Math.min(anchor.bottom - popover.height, window.innerHeight - popover.height - 8)),
+        left: Math.max(8, Math.min(anchor.right + 8, window.innerWidth - popover.width - 8)),
+      });
+    };
+    positionPopover();
+    window.addEventListener("resize", positionPopover);
+    window.addEventListener("scroll", positionPopover, true);
+    return () => {
+      window.removeEventListener("resize", positionPopover);
+      window.removeEventListener("scroll", positionPopover, true);
+    };
+  }, [profilePopoverOpen, collapsed]);
+
+  useEffect(() => {
+    if (!profilePopoverOpen || !collapsed) return;
+    const focusFrame = window.requestAnimationFrame(() => profileLogoutRef.current?.focus());
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Node;
+      if (!profileButtonRef.current?.contains(target) && !profilePopoverRef.current?.contains(target)) {
+        setProfilePopoverOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setProfilePopoverOpen(false);
+        profileButtonRef.current?.focus();
+      }
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.cancelAnimationFrame(focusFrame);
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [profilePopoverOpen, collapsed]);
+
+  useEffect(() => {
+    if (!collapsed) setProfilePopoverOpen(false);
+  }, [collapsed]);
+
   return (
     <>
-      <div className={`${APP_SHELL_HEADER_HEIGHT} flex items-center border-b border-slate-200 ${collapsed ? "justify-center px-2" : "gap-3 px-5"}`}>
+      <div className={`${APP_SHELL_HEADER_HEIGHT} flex items-center gap-3 border-b border-slate-200 px-3.5`}>
         <WattsIcon className="h-9 w-9 flex-none drop-shadow-sm" />
-        {!collapsed && <div className="min-w-0">
+        <div aria-hidden={collapsed} className={`watts-sidebar-label min-w-0 overflow-hidden whitespace-nowrap ${collapsed ? "max-w-0 -translate-x-1 opacity-0" : "max-w-48 translate-x-0 opacity-100"}`}>
           <p className="text-[15px] font-bold text-slate-900 leading-tight">
             WATTS APP
           </p>
           <p className="text-[11px] text-slate-500 uppercase tracking-wide font-medium">
             HR Attendance
           </p>
-        </div>}
+        </div>
       </div>
 
-      <nav className={`flex-1 overflow-y-auto py-3 ${collapsed ? "px-2" : "px-3"}`}>
+      <nav className="flex-1 overflow-y-auto px-2 py-3">
         <div className="space-y-4">
           {navigationGroups.map((group) => {
-            const visibleItems = group.items.filter((item) => (!item.roles || (role && item.roles.includes(role))) && (!item.mainOnly || hrScope === "MAIN"));
+            const visibleItems = group.items.filter((item) => (!item.roles || (role && item.roles.includes(role))) && (!item.mainOnly || hrScope === "MAIN") );
             if (visibleItems.length === 0) return null;
             return <section key={group.label}>
-              {!collapsed && <p className="mb-1.5 px-3 text-[10px] font-semibold uppercase tracking-[0.09em] text-slate-400">{group.label}</p>}
+              <p aria-hidden={collapsed} className={`watts-sidebar-heading overflow-hidden whitespace-nowrap px-4 text-[10px] font-semibold uppercase tracking-[0.09em] text-slate-400 ${collapsed ? "max-h-0 opacity-0" : "mb-1.5 max-h-5 opacity-100"}`}>{group.label}</p>
               <ul className="space-y-0.5">{visibleItems.map((item) => {
             const Icon = item.icon;
             const isActive = pathname === item.href;
             const showTrashBadge =
               item.href === "/recycle-bin" && trashCount > 0;
+
+            if (item.href === "/service") {
+              const serviceChildren = [
+                { name: "Service Records", href: "/service", icon: ListChecks },
+                { name: "Paid Rest", href: "/service/paid-rest", icon: CalendarRange },
+              ];
+
+              return (
+                <li key={item.name}>
+                  <button
+                    type="button"
+                    onClick={() => setIsServiceOpen((open) => !open)}
+                    aria-expanded={isServiceOpen}
+                    aria-controls={serviceSubmenuId}
+                    aria-label={collapsed ? "Service" : undefined}
+                    title={collapsed ? "Service" : undefined}
+                    className={`watts-sidebar-link group relative flex min-h-9 w-full items-center rounded-lg px-4 py-2 text-left text-sm font-medium ${collapsed ? "gap-0" : "gap-3"} ${onServiceRoute ? "bg-brand-50 text-brand-700" : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"}`}
+                  >
+                    {onServiceRoute && <span className="absolute bottom-1.5 left-0 top-1.5 w-0.5 rounded-r bg-brand-600" />}
+                    <BriefcaseBusiness className={`h-4 w-4 flex-none ${onServiceRoute ? "text-brand-700" : "text-slate-400 group-hover:text-slate-600"}`} />
+                    <span aria-hidden={collapsed} className={`watts-sidebar-label overflow-hidden whitespace-nowrap ${collapsed ? "max-w-0 -translate-x-1 opacity-0" : "max-w-40 flex-1 translate-x-0 opacity-100"}`}>Service</span>
+                    <ChevronRight aria-hidden="true" className={`watts-service-chevron h-3.5 w-3.5 flex-none ${isServiceOpen ? "rotate-90" : ""} ${collapsed ? "hidden" : "ml-auto"}`} />
+                  </button>
+                  <div id={serviceSubmenuId} className={`watts-service-submenu ${isServiceOpen ? "watts-service-submenu-open" : ""}`} inert={!isServiceOpen}>
+                    <ul className={`watts-service-submenu-inner space-y-0.5 ${collapsed ? "" : "ml-3.5 border-l border-slate-200 px-2.5 py-0.5"}`}>
+                      {serviceChildren.map((child) => {
+                        const ChildIcon = child.icon;
+                        const childActive = child.href === "/service"
+                          ? pathname === "/service"
+                          : pathname === child.href || pathname.startsWith(`${child.href}/`);
+                        return <li key={child.href}>
+                          <Link
+                            to={child.href}
+                            onClick={onNavigate}
+                            title={collapsed ? child.name : undefined}
+                            aria-label={collapsed ? child.name : undefined}
+                            aria-current={childActive ? "page" : undefined}
+                            className={`watts-sidebar-link group flex min-h-9 items-center rounded-lg py-2 text-sm font-medium ${collapsed ? "gap-0 px-4" : "gap-3 px-2.5"} ${childActive ? "bg-brand-50 text-brand-700" : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"}`}
+                          >
+                            <ChildIcon className={`h-4 w-4 flex-none ${childActive ? "text-brand-700" : "text-slate-400 group-hover:text-slate-600"}`} />
+                            <span aria-hidden={collapsed} className={`watts-sidebar-label overflow-hidden whitespace-nowrap ${collapsed ? "max-w-0 -translate-x-1 opacity-0" : "max-w-40 translate-x-0 opacity-100"}`}>{child.name}</span>
+                          </Link>
+                        </li>;
+                      })}
+                    </ul>
+                  </div>
+                </li>
+              );
+            }
 
             return (
               <li key={item.name}>
@@ -145,7 +238,7 @@ function SidebarContent({
                   onClick={onNavigate}
                   title={collapsed ? item.name : undefined}
                   aria-label={collapsed ? item.name : undefined}
-                  className={`group relative flex min-h-9 items-center rounded-lg py-2 text-sm font-medium transition-colors ${collapsed ? "justify-center gap-0 px-2" : "gap-3 px-3"} ${
+                  className={`watts-sidebar-link group relative flex min-h-9 items-center rounded-lg px-4 py-2 text-sm font-medium ${collapsed ? "gap-0" : "gap-3"} ${
                     isActive
                       ? "bg-brand-50 text-brand-700"
                       : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
@@ -161,7 +254,7 @@ function SidebarContent({
                         : "text-slate-400 group-hover:text-slate-600"
                     }`}
                   />
-                  {!collapsed && <span className="truncate flex-1">{item.name}</span>}
+                  <span aria-hidden={collapsed} className={`watts-sidebar-label overflow-hidden whitespace-nowrap ${collapsed ? "max-w-0 -translate-x-1 opacity-0" : "max-w-40 flex-1 translate-x-0 opacity-100"}`}>{item.name}</span>
                   {showTrashBadge && (
                     <span
                       className={`${collapsed ? "absolute right-0 top-0" : "ml-auto"} inline-flex h-4 min-w-[18px] items-center justify-center rounded-full bg-slate-200 px-1.5 text-[10px] font-semibold text-slate-700`}
@@ -180,18 +273,54 @@ function SidebarContent({
       </nav>
 
       <div className={`border-t border-slate-200 ${collapsed ? "p-2" : "p-3"}`}>
-        <div className={`flex items-center rounded-lg border border-slate-200 bg-slate-50 py-2.5 ${collapsed ? "flex-col gap-2 px-1" : "gap-3 px-3"}`}>
+        {collapsed ? <div className="flex justify-center">
+          <button
+            ref={profileButtonRef}
+            type="button"
+            onClick={() => setProfilePopoverOpen((open) => !open)}
+            className={`flex h-9 w-9 flex-none aspect-square shrink-0 items-center justify-center overflow-hidden whitespace-nowrap rounded-full border border-brand-100 bg-brand-50 font-bold leading-none text-brand-700 transition hover:bg-brand-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-2 ${role === "Admin" ? "text-[9px]" : "text-xs"}`}
+            aria-label={`${workspace === "WAIS" ? "Main Office" : workspace === "APP" ? "ITC Plant" : "No workspace"}, ${role ? `${role} access` : "Signed in"}`}
+            aria-haspopup="menu"
+            aria-expanded={profilePopoverOpen}
+            title={`${workspace === "WAIS" ? "Main Office" : workspace === "APP" ? "ITC Plant" : "No workspace"} profile`}
+          >
+            {role ?? "?"}
+          </button>
+          {profilePopoverOpen && createPortal(<div
+            ref={profilePopoverRef}
+            role="menu"
+            aria-label="Profile and account actions"
+            style={{ top: profilePopoverPosition.top, left: profilePopoverPosition.left }}
+            className="fixed z-[70] w-56 rounded-xl border border-slate-200 bg-white p-3 text-slate-900 shadow-xl dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+          >
+            <div className="px-2 py-1">
+              <p className="truncate text-sm font-semibold">{workspace === "WAIS" ? "Main Office" : workspace === "APP" ? "ITC Plant" : "No workspace"}</p>
+              <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">{role ? `${role} access` : "Signed in"}</p>
+            </div>
+            <div className="my-2 border-t border-slate-200 dark:border-slate-700" />
+            <button
+              ref={profileLogoutRef}
+              type="button"
+              role="menuitem"
+              onClick={() => { setProfilePopoverOpen(false); onSignOut(); }}
+              className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm text-slate-700 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 dark:text-slate-200 dark:hover:bg-slate-800"
+            >
+              <LogOut className="h-4 w-4" />
+              Logout
+            </button>
+          </div>, document.body)}
+        </div> : <div className="flex items-center gap-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5">
           <div className="w-8 h-8 rounded-full bg-brand-50 text-brand-700 border border-brand-100 flex items-center justify-center text-xs font-bold flex-shrink-0">
             {role ?? "?"}
           </div>
-          {!collapsed && <div className="min-w-0 flex-1">
+          <div className="watts-sidebar-label min-w-0 flex-1 overflow-hidden whitespace-nowrap">
             <p className="text-xs font-semibold text-slate-900 truncate">
               {workspace === "WAIS" ? "Main Office" : workspace === "APP" ? "ITC Plant" : "No workspace"}
             </p>
             <p className="text-[11px] text-slate-500 truncate">
               {role ? `${role} access` : "Signed in"}
             </p>
-          </div>}
+          </div>
           <button
             type="button"
             onClick={onSignOut}
@@ -201,7 +330,7 @@ function SidebarContent({
           >
             <LogOut className="w-4 h-4" />
           </button>
-        </div>
+        </div>}
       </div>
     </>
   );
@@ -211,37 +340,247 @@ export function RootLayout() {
   const location = useLocation();
   const {
     memoAlerts,
-    unreadMemoCount,
+    notificationDataIdentity,
     markAllMemoAlertsAsRead,
-    selectedMonthScope,
-    selectedDayScope,
     deletedAttendanceCount,
     loadDeletedAttendanceData,
     loading: attendanceLoading,
     exemptions,
   } = useAttendance();
 
-  const { workspace, hrScope, role, signOut } = useAuth();
+  const { user, workspace, hrScope, role, signOut } = useAuth();
   const [attendanceNotifications, setAttendanceNotifications] = useState<AttendanceNotification[]>([]);
+  const [loadedNotificationScope, setLoadedNotificationScope] = useState<string | null>(null);
+  const notificationScope = user && role && workspace ? notificationSeenKey(user.id, workspace, role) : null;
+  const memoReady = Boolean(user && workspace && notificationDataIdentity === `${user.id}:${workspace}`);
+  const scopedMemoAlerts = useMemo(() => memoReady ? memoAlerts : [], [memoReady, memoAlerts]);
+  const [seenOverride, setSeenOverride] = useState<{ scope: string; ids: Set<string> } | null>(null);
+  const seenIds = useMemo(() => {
+    if (!notificationScope) return new Set<string>();
+    if (seenOverride?.scope === notificationScope) return seenOverride.ids;
+    try { return readSeenNotificationIds(window.localStorage, notificationScope); }
+    catch { return new Set<string>(); }
+  }, [notificationScope, seenOverride]);
+  const scopedAttendanceNotifications = useMemo(
+    () => loadedNotificationScope === notificationScope ? attendanceNotifications : [],
+    [attendanceNotifications, loadedNotificationScope, notificationScope],
+  );
 
   useEffect(() => {
-    if (!role) { setAttendanceNotifications([]); return; }
-    const refresh = () => { void loadAttendanceNotifications(role, workspace).then(setAttendanceNotifications).catch(() => setAttendanceNotifications([])); };
+    if (!role || !workspace) {
+      setAttendanceNotifications([]);
+      setLoadedNotificationScope(null);
+      return;
+    }
+    let active = true;
+    let requestVersion = 0;
+    const refresh = () => {
+      const version = ++requestVersion;
+      void loadAttendanceNotifications(role, workspace).then((notifications) => {
+        if (!active || version !== requestVersion) return;
+        setAttendanceNotifications(notifications);
+        setLoadedNotificationScope(notificationSeenKey(user?.id ?? "", workspace, role));
+      }).catch(() => {
+        // Keep the last successful snapshot so a retry cannot appear newly unread.
+      });
+    };
     refresh();
     window.addEventListener("attendance-notifications-changed", refresh);
-    return () => window.removeEventListener("attendance-notifications-changed", refresh);
-  }, [role, workspace, exemptions]);
+    return () => {
+      active = false;
+      window.removeEventListener("attendance-notifications-changed", refresh);
+    };
+  }, [role, workspace, user?.id, exemptions]);
   const [isBellOpen, setIsBellOpen] = useState(false);
+  const [isBellMounted, setIsBellMounted] = useState(false);
+  const [isBellVisible, setIsBellVisible] = useState(false);
   const [isMobileNavOpen, setIsMobileNavOpen] = useState(false);
-  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(readSidebarCollapsed);
+  const [sidebarMode, setSidebarMode] = useState<SidebarMode>(readSidebarMode);
+  const [isModeMenuOpen, setIsModeMenuOpen] = useState(false);
+  const [isDesktopSidebarExpanded, setIsDesktopSidebarExpanded] = useState(false);
+  const sidebarRef = useRef<HTMLElement>(null);
+  const modeButtonRef = useRef<HTMLButtonElement>(null);
+  const modeMenuRef = useRef<HTMLDivElement>(null);
+  const bellRef = useRef<HTMLButtonElement>(null);
+  const bellIconRef = useRef<SVGSVGElement>(null);
+  const badgeRef = useRef<HTMLSpanElement>(null);
+  const previousUnreadRef = useRef<{ scope: string; ids: Set<string> } | null>(null);
+  const previousBadgeCountRef = useRef<number | null>(null);
+  const pendingSeenOnLoadRef = useRef<string | null>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
+  const collapseTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const unreadNotificationIds = useMemo(() => [
+    ...scopedMemoAlerts.filter((alert) => !alert.isRead).map((alert) => `memo:${alert.id}`),
+    ...scopedAttendanceNotifications.map((notification) => approvalNotificationSeenId(notification.id, notification.status)),
+  ], [scopedMemoAlerts, scopedAttendanceNotifications]);
+  const notificationCount = notificationScope && loadedNotificationScope === notificationScope && memoReady && !attendanceLoading
+    ? unseenNotificationIds(unreadNotificationIds, seenIds).length : 0;
+
+  const markCurrentNotificationsSeen = useCallback(() => {
+    if (notificationScope) {
+      const nextSeen = new Set([...seenIds, ...unreadNotificationIds]);
+      setSeenOverride({ scope: notificationScope, ids: nextSeen });
+      try { saveSeenNotificationIds(window.localStorage, notificationScope, nextSeen, unreadNotificationIds); }
+      catch { /* Session-only seen state remains active when storage is unavailable. */ }
+    }
+  }, [notificationScope, seenIds, unreadNotificationIds]);
+  const toggleBell = () => {
+    if (!isBellOpen) {
+      if (notificationScope && loadedNotificationScope === notificationScope && memoReady && !attendanceLoading) markCurrentNotificationsSeen();
+      else pendingSeenOnLoadRef.current = notificationScope;
+    } else pendingSeenOnLoadRef.current = null;
+    setIsBellOpen((open) => !open);
+  };
 
   useEffect(() => {
-    try {
-      window.localStorage.setItem(SIDEBAR_STORAGE_KEY, String(isSidebarCollapsed));
-    } catch {
-      // Keep the in-memory preference when browser storage is unavailable.
+    if (!notificationScope) return;
+    const syncSeenFromAnotherTab = (event: StorageEvent) => {
+      if (event.key !== notificationScope) return;
+      try { setSeenOverride({ scope: notificationScope, ids: readSeenNotificationIds(window.localStorage, notificationScope) }); }
+      catch { /* Local session state remains available. */ }
+    };
+    window.addEventListener("storage", syncSeenFromAnotherTab);
+    return () => window.removeEventListener("storage", syncSeenFromAnotherTab);
+  }, [notificationScope]);
+
+  useEffect(() => {
+    if (isBellOpen && notificationScope && pendingSeenOnLoadRef.current === notificationScope
+      && loadedNotificationScope === notificationScope && memoReady && !attendanceLoading) {
+      pendingSeenOnLoadRef.current = null;
+      markCurrentNotificationsSeen();
     }
-  }, [isSidebarCollapsed]);
+  }, [isBellOpen, notificationScope, loadedNotificationScope, memoReady, attendanceLoading, markCurrentNotificationsSeen]);
+
+  useEffect(() => {
+    if (!notificationScope || loadedNotificationScope !== notificationScope || !memoReady || attendanceLoading) {
+      previousUnreadRef.current = null;
+      return;
+    }
+    const ids = new Set(unseenNotificationIds(unreadNotificationIds, seenIds));
+    const previous = previousUnreadRef.current;
+    if (previous?.scope === notificationScope && hasNewUnreadNotification(previous.ids, ids)
+      && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      bellIconRef.current?.animate([
+        { transform: "rotate(0deg)" },
+        { transform: "rotate(15deg)" },
+        { transform: "rotate(-12deg)" },
+        { transform: "rotate(8deg)" },
+        { transform: "rotate(-4deg)" },
+        { transform: "rotate(0deg)" },
+      ], { duration: 560, easing: "ease-in-out" });
+    }
+    previousUnreadRef.current = { scope: notificationScope, ids };
+  }, [notificationScope, loadedNotificationScope, memoReady, attendanceLoading, unreadNotificationIds, seenIds]);
+
+  useEffect(() => {
+    const previous = previousBadgeCountRef.current;
+    if (previous !== null && previous > 0 && notificationCount > 0 && previous !== notificationCount
+      && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      badgeRef.current?.animate([
+        { transform: "scale(0.82)", opacity: 0.65 },
+        { transform: "scale(1.12)", opacity: 1 },
+        { transform: "scale(1)", opacity: 1 },
+      ], { duration: 260, easing: "ease-out" });
+    }
+    previousBadgeCountRef.current = notificationCount;
+  }, [notificationCount]);
+
+  const cancelSidebarCollapse = () => {
+    if (collapseTimer.current !== null) clearTimeout(collapseTimer.current);
+    collapseTimer.current = null;
+  };
+  const expandSidebar = () => {
+    cancelSidebarCollapse();
+    if (sidebarMode === "hover") setIsDesktopSidebarExpanded(true);
+  };
+  const scheduleSidebarCollapse = () => {
+    cancelSidebarCollapse();
+    if (sidebarMode !== "hover" || isModeMenuOpen) return;
+    collapseTimer.current = setTimeout(() => {
+      const focused = document.activeElement;
+      const keyboardFocusInside = focused instanceof HTMLElement && sidebarRef.current?.contains(focused) && focused.matches(":focus-visible");
+      if (!sidebarRef.current?.matches(":hover") && !keyboardFocusInside) setIsDesktopSidebarExpanded(false);
+      collapseTimer.current = null;
+    }, 400);
+  };
+  const selectSidebarMode = (mode: SidebarMode) => {
+    cancelSidebarCollapse();
+    setSidebarMode(mode);
+    setIsDesktopSidebarExpanded(false);
+    setIsModeMenuOpen(false);
+    requestAnimationFrame(() => modeButtonRef.current?.focus());
+  };
+  const closeModeMenu = () => {
+    setIsModeMenuOpen(false);
+    if (sidebarMode === "hover" && !sidebarRef.current?.matches(":hover")) {
+      cancelSidebarCollapse();
+      collapseTimer.current = setTimeout(() => {
+        if (!sidebarRef.current?.matches(":hover")) setIsDesktopSidebarExpanded(false);
+      }, 400);
+    }
+  };
+  useEffect(() => {
+    if (!isModeMenuOpen) return;
+    const frame = requestAnimationFrame(() => {
+      modeMenuRef.current?.querySelector<HTMLElement>('[aria-checked="true"]')?.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [isModeMenuOpen]);
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(SIDEBAR_MODE_KEY, sidebarMode);
+    } catch {
+      // The selected mode remains available for this session when storage is disabled.
+    }
+  }, [sidebarMode]);
+  useEffect(() => () => {
+    if (collapseTimer.current !== null) clearTimeout(collapseTimer.current);
+  }, []);
+  useEffect(() => {
+    const desktopPointer = window.matchMedia("(min-width: 48rem) and (hover: hover) and (pointer: fine)");
+    const handleModeChange = () => {
+      setIsModeMenuOpen(false);
+      if (modeMenuRef.current?.contains(document.activeElement)) {
+        if (desktopPointer.matches) modeButtonRef.current?.focus();
+        else (document.activeElement as HTMLElement).blur();
+      }
+      if (desktopPointer.matches) setIsMobileNavOpen(false);
+      else setIsDesktopSidebarExpanded(false);
+    };
+    desktopPointer.addEventListener("change", handleModeChange);
+    return () => desktopPointer.removeEventListener("change", handleModeChange);
+  }, []);
+  useEffect(() => {
+    if (isBellOpen) {
+      setIsBellMounted(true);
+      const frame = requestAnimationFrame(() => setIsBellVisible(true));
+      return () => cancelAnimationFrame(frame);
+    }
+    if (popoverRef.current?.contains(document.activeElement)) bellRef.current?.focus();
+    setIsBellVisible(false);
+    const timer = setTimeout(() => setIsBellMounted(false), 360);
+    return () => clearTimeout(timer);
+  }, [isBellOpen]);
+  useEffect(() => {
+    if (!isBellOpen) return;
+    const closeOnOutsidePointer = (event: PointerEvent) => {
+      const target = event.target as Node | null;
+      if (target && (bellRef.current?.contains(target) || popoverRef.current?.contains(target))) return;
+      setIsBellOpen(false);
+    };
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setIsBellOpen(false);
+        bellRef.current?.focus();
+      }
+    };
+    document.addEventListener("pointerdown", closeOnOutsidePointer, true);
+    document.addEventListener("keydown", closeOnEscape);
+    return () => {
+      document.removeEventListener("pointerdown", closeOnOutsidePointer, true);
+      document.removeEventListener("keydown", closeOnEscape);
+    };
+  }, [isBellOpen]);
 
   // Prefetch the Trash count once the active data is loaded so the
   // sidebar badge appears without forcing the user to visit the page.
@@ -251,45 +590,90 @@ export function RootLayout() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [attendanceLoading, workspace]);
 
-  const currentScopeLabel = useMemo(() => {
-    if (selectedDayScope !== "all") return formatDayLabel(selectedDayScope);
-    if (selectedMonthScope !== "all") return formatMonthLabel(selectedMonthScope);
-    return "All Records";
-  }, [selectedMonthScope, selectedDayScope]);
-
   const handleSignOut = () => {
     void signOut();
   };
+  const sidebarExpanded = sidebarMode === "expanded" || (sidebarMode === "hover" && isDesktopSidebarExpanded);
 
   return (
-    <div
-      className="min-h-screen bg-slate-50 flex"
-      style={{ "--watts-sidebar-width": isSidebarCollapsed ? "4rem" : "16rem" } as CSSProperties}
-    >
-      <aside className="hidden md:flex md:w-[var(--watts-sidebar-width)] flex-col bg-white border-r border-slate-200 fixed inset-y-0 z-10">
-        <button
-          type="button"
-          onClick={() => setIsSidebarCollapsed((value) => !value)}
-          className="absolute -right-3 top-1/2 z-30 inline-flex h-8 w-6 -translate-y-1/2 items-center justify-center rounded-r-md border border-l-0 border-slate-200 bg-white text-slate-500 shadow-sm transition-colors hover:bg-brand-50 hover:text-brand-700"
-          aria-label={isSidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
-          aria-expanded={!isSidebarCollapsed}
-          title={isSidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
-        >
-          {isSidebarCollapsed ? <PanelLeftOpen className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />}
-        </button>
+    <div className={`min-h-screen bg-slate-50 flex ${sidebarMode === "expanded" ? "watts-sidebar-mode-expanded" : ""}`}>
+      <aside
+        ref={sidebarRef}
+        className={`watts-desktop-sidebar fixed inset-y-0 left-0 z-30 hidden flex-col overflow-x-hidden border-r border-slate-200 bg-white shadow-sm ${sidebarExpanded ? "w-64" : "w-16"}`}
+        onMouseEnter={expandSidebar}
+        onMouseLeave={scheduleSidebarCollapse}
+        onFocusCapture={expandSidebar}
+        onBlurCapture={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) scheduleSidebarCollapse();
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "Escape") {
+            if (isModeMenuOpen) closeModeMenu();
+            else if (sidebarMode === "hover") setIsDesktopSidebarExpanded(false);
+          }
+        }}
+      >
         <SidebarContent
+          key={location.pathname}
           pathname={location.pathname}
           workspace={workspace}
           role={role}
           hrScope={hrScope}
           trashCount={deletedAttendanceCount}
           onSignOut={handleSignOut}
-          collapsed={isSidebarCollapsed}
+          collapsed={!sidebarExpanded}
         />
+        <button
+          ref={modeButtonRef}
+          type="button"
+          onClick={() => {
+            cancelSidebarCollapse();
+            setIsModeMenuOpen((open) => !open);
+          }}
+          className="mx-2 mb-2 flex min-h-9 items-center gap-3 rounded-lg px-4 text-sm text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+          aria-label={`Sidebar mode: ${sidebarMode === "hover" ? "Expand on hover" : sidebarMode}`}
+          aria-haspopup="menu"
+          aria-expanded={isModeMenuOpen}
+          title={sidebarExpanded ? undefined : "Sidebar mode"}
+        >
+          <PanelLeft className="h-4 w-4 flex-none" />
+          <span aria-hidden={!sidebarExpanded} className={`watts-sidebar-label overflow-hidden whitespace-nowrap ${sidebarExpanded ? "max-w-40 opacity-100" : "max-w-0 -translate-x-1 opacity-0"}`}>Sidebar mode</span>
+        </button>
       </aside>
 
+      {isModeMenuOpen && <>
+        <div className="watts-desktop-mode-menu fixed inset-0 z-40 hidden" onClick={closeModeMenu} aria-hidden="true" />
+        <div
+          ref={modeMenuRef}
+          className={`watts-desktop-mode-menu fixed bottom-2 z-50 hidden w-48 rounded-lg border border-slate-200 bg-white p-1 shadow-xl ${sidebarExpanded ? "left-[16.5rem]" : "left-[4.5rem]"}`}
+          role="menu"
+          aria-label="Sidebar mode"
+          onBlur={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget as Node | null)) closeModeMenu();
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") {
+              closeModeMenu();
+              modeButtonRef.current?.focus();
+            } else if (["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
+              event.preventDefault();
+              const options = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]'));
+              const index = options.indexOf(document.activeElement as HTMLButtonElement);
+              const next = event.key === "Home" ? 0 : event.key === "End" ? options.length - 1 : (index + (event.key === "ArrowDown" ? 1 : -1) + options.length) % options.length;
+              options[next]?.focus();
+            }
+          }}
+        >
+          {([ ["expanded", "Expanded"], ["collapsed", "Collapsed"], ["hover", "Expand on hover"] ] as const).map(([mode, label]) => (
+            <button key={mode} type="button" role="menuitemradio" aria-checked={sidebarMode === mode} tabIndex={sidebarMode === mode ? 0 : -1} onClick={() => selectSidebarMode(mode)} className="flex w-full items-center justify-between rounded-md px-3 py-2 text-left text-sm text-slate-700 hover:bg-slate-100 focus:bg-slate-100">
+              {label}{sidebarMode === mode && <Check className="h-4 w-4 text-brand-700" />}
+            </button>
+          ))}
+        </div>
+      </>}
+
       {isMobileNavOpen && (
-        <div className="md:hidden fixed inset-0 z-40">
+        <div className="watts-touch-drawer fixed inset-0 z-40">
           <div
             className="absolute inset-0 bg-black/50"
             onClick={() => setIsMobileNavOpen(false)}
@@ -305,6 +689,7 @@ export function RootLayout() {
               <X className="w-5 h-5" />
             </button>
             <SidebarContent
+              key={location.pathname}
               pathname={location.pathname}
               workspace={workspace}
               role={role}
@@ -320,27 +705,19 @@ export function RootLayout() {
         </div>
       )}
 
-      <div className="flex-1 md:ml-[var(--watts-sidebar-width)] flex flex-col min-w-0">
-        <header className="w-full shrink-0 bg-white/95 backdrop-blur border-b border-slate-200 sticky top-0 z-20">
+      <div className="watts-desktop-offset flex-1 flex flex-col min-w-0">
+        <header className="w-full shrink-0 sticky top-0 z-20">
           <div className={`${APP_SHELL_HEADER_HEIGHT} flex w-full items-center justify-between gap-3 px-4 sm:px-6`}>
             <div className="flex items-center gap-3 min-w-0">
               <button
                 type="button"
                 onClick={() => setIsMobileNavOpen(true)}
-                className="md:hidden inline-flex items-center justify-center rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-50"
+                className="watts-touch-menu inline-flex items-center justify-center rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-50"
                 aria-label="Open menu"
               >
                 <Menu className="w-5 h-5" />
               </button>
 
-              <div className="hidden md:flex items-center gap-2 text-slate-500">
-                <CalendarRange className="w-4 h-4" />
-                <span className="text-sm font-medium">Scope</span>
-                <ChevronRight className="w-3.5 h-3.5 text-slate-300" />
-                <span className="text-sm font-semibold text-slate-900">
-                  {currentScopeLabel}
-                </span>
-              </div>
             </div>
 
             <div className="flex items-center gap-2">
@@ -348,42 +725,35 @@ export function RootLayout() {
 
               <div className="relative">
                 <button
+                  ref={bellRef}
                   type="button"
-                  onClick={() => setIsBellOpen((prev) => !prev)}
-                  className="relative inline-flex h-9 w-9 items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100"
-                  aria-label="Notifications"
+                  onClick={toggleBell}
+                  className="watts-notification-trigger relative inline-flex h-9 w-9 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-600 shadow-sm transition hover:-translate-y-0.5 hover:shadow-md active:translate-y-0 active:scale-95"
+                  aria-label={`Notifications${notificationCount ? `, ${notificationCount} unseen` : ""}`}
+                  aria-expanded={isBellOpen}
+                  aria-controls="notifications-popover"
                 >
-                  <Bell className="w-5 h-5" />
+                  <Bell ref={bellIconRef} className={`watts-notification-bell w-5 h-5 ${notificationCount > 0 ? "watts-notification-bell-unread" : ""}`} />
 
-                  {(unreadMemoCount + attendanceNotifications.length) > 0 && (
-                    <span className="absolute top-1 right-1 min-w-[16px] h-4 px-1 rounded-full bg-danger-600 text-white text-[10px] font-bold flex items-center justify-center">
-                      {unreadMemoCount + attendanceNotifications.length}
-                    </span>
-                  )}
+                  <span ref={badgeRef} aria-hidden="true" className={`watts-notification-badge absolute top-1 right-1 min-w-[16px] h-4 px-1 rounded-full bg-emerald-500 text-white text-[10px] font-bold flex items-center justify-center shadow-sm ring-2 ring-white dark:ring-slate-900 ${notificationCount ? "watts-notification-badge-visible watts-notification-badge-pulse" : "watts-notification-badge-hidden"}`}>
+                    {notificationCount ? notificationBadgeLabel(notificationCount) : ""}
+                  </span>
                 </button>
 
-                {isBellOpen && (
+                {isBellMounted && (
                   <>
-                    <div
-                      className="fixed inset-0 z-30"
-                      onClick={() => setIsBellOpen(false)}
-                      aria-hidden="true"
-                    />
-                    <div className="absolute right-0 z-40 mt-2 w-[360px] max-w-[calc(100vw-1rem)] bg-white border border-slate-200 shadow-xl rounded-xl overflow-hidden">
-                      <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between gap-3">
+                    <div ref={popoverRef} id="notifications-popover" aria-hidden={!isBellVisible} inert={!isBellVisible} className={`absolute right-0 z-40 mt-2 w-[340px] max-w-[calc(100vw-1rem)] origin-top-right overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-[0_18px_45px_rgba(15,23,42,0.16)] transition-[opacity,transform] duration-[360ms] ease-out motion-reduce:transition-none ${isBellVisible ? "translate-y-0 scale-100 opacity-100" : "pointer-events-none -translate-y-2 scale-[0.98] opacity-0"}`}>
+                      <div className="flex items-center justify-between gap-3 border-b border-slate-100 px-3.5 py-3">
                         <div className="min-w-0">
                           <p className="text-sm font-semibold text-slate-900">
                             Notifications
                           </p>
-                          <p className="text-xs text-slate-500">
-                            {role === "Admin" ? "Pending approvals and memo reminders" : "Approval decisions and memo reminders"}
-                          </p>
                         </div>
 
-                        {memoAlerts.length > 0 && (
+                        {notificationCount > 0 && (
                           <button
                             type="button"
-                            onClick={markAllMemoAlertsAsRead}
+                            onClick={() => { markCurrentNotificationsSeen(); markAllMemoAlertsAsRead(); }}
                             className="inline-flex items-center gap-1 text-xs font-medium text-brand-700 hover:text-brand-800 whitespace-nowrap"
                           >
                             <CheckCheck className="w-4 h-4" />
@@ -392,35 +762,28 @@ export function RootLayout() {
                         )}
                       </div>
 
-                      <div className="max-h-[360px] overflow-y-auto">
-                        <div className="border-b border-slate-100 bg-slate-50 px-4 py-2 text-xs font-semibold text-slate-700">Approval updates</div>
-                        {attendanceNotifications.length === 0 && <div className="border-b border-slate-100 bg-slate-50/70 px-4 py-3"><p className="text-xs font-semibold text-slate-700">Approval inbox</p><p className="mt-1 text-xs leading-5 text-slate-500">{role === "Admin" ? "No pending approval requests." : "No exemption or leave decisions submitted by you."}</p></div>}
-                        {attendanceNotifications.map((notification) => { const denied = notification.status === "declined" || notification.status === "rejected"; return <div key={notification.id} className={`border-b border-slate-100 px-4 py-3 ${notification.status === "approved" ? "bg-success-50/40" : denied ? "bg-danger-50/40" : "bg-warning-50/40"}`}><div className="flex items-start gap-3"><div className={`mt-0.5 flex h-8 w-8 flex-none items-center justify-center rounded-full ${notification.status === "approved" ? "bg-success-100 text-success-700" : denied ? "bg-danger-100 text-danger-700" : "bg-warning-100 text-warning-700"}`}>{notification.status === "approved" ? <CheckCircle2 className="h-4 w-4" /> : denied ? <XCircle className="h-4 w-4" /> : <Clock className="h-4 w-4" />}</div><div className="min-w-0 flex-1"><div className="flex items-start justify-between gap-2"><p className="text-sm font-semibold text-slate-900">{notification.employeeName}</p><span className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${notification.status === "approved" ? "bg-success-100 text-success-700" : denied ? "bg-danger-100 text-danger-700" : "bg-warning-100 text-warning-700"}`}>{notification.status}</span></div><p className="mt-1 text-xs font-medium text-slate-600">{notification.title}</p><p className="mt-1 text-[11px] text-slate-500">Date: {notification.workDate} • Time: {notification.lateTime}</p>{notification.createdAt && <p className="mt-1 text-[11px] text-slate-400">Updated {new Date(notification.createdAt).toLocaleString()}</p>}</div></div></div>; })}
-                        <div className="border-b border-slate-100 bg-slate-50 px-4 py-2 text-xs font-semibold text-slate-700">Late notifications</div>
-                        {memoAlerts.length === 0 ? (
-                          <div className="px-4 py-10 text-center">
-                            <Bell className="w-10 h-10 mx-auto text-slate-200 mb-3" />
-                            <p className="text-sm font-medium text-slate-700">
-                              No memo alerts yet
-                            </p>
-                          </div>
-                        ) : (
-                          memoAlerts.map((alert) => (
+                      <div className="max-h-[min(420px,calc(100dvh-8rem))] overflow-y-auto">
+
+                        {scopedAttendanceNotifications.length === 0 && scopedMemoAlerts.length === 0 && <div className="px-4 py-8 text-center text-xs text-slate-500">You are all caught up.</div>}
+                        {scopedAttendanceNotifications.map((notification) => { const denied = notification.status === "declined" || notification.status === "rejected"; return <div key={notification.id} className="border-b border-slate-100 px-3.5 py-2.5 transition-colors hover:bg-slate-50"><div className="flex items-start gap-2.5"><span className={`mt-2 h-2 w-2 flex-none rounded-full ${denied ? "bg-rose-400" : "bg-emerald-400"}`} aria-hidden="true" /><div className="min-w-0 flex-1"><div className="flex items-start justify-between gap-2"><p className="text-sm font-semibold text-slate-900">{notification.employeeName}</p><span className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${notification.status === "approved" ? "bg-success-100 text-success-700" : denied ? "bg-danger-100 text-danger-700" : "bg-warning-100 text-warning-700"}`}>{notification.status}</span></div><p className="mt-1 text-xs font-medium text-slate-600">{notification.title}</p><p className="mt-1 text-[11px] text-slate-500">Date: {notification.workDate} • Time: {notification.lateTime}</p>{notification.createdAt && <p className="mt-1 text-[11px] text-slate-400">Updated {new Date(notification.createdAt).toLocaleString()}</p>}</div></div></div>; })}
+
+                        {scopedMemoAlerts.length === 0 ? null : (
+                          scopedMemoAlerts.map((alert) => (
                             <div
                               key={alert.id}
-                              className={`px-4 py-3 border-b border-slate-100 last:border-b-0 ${
-                                alert.isRead ? "bg-white" : "bg-warning-50/60"
+                              className={`px-3.5 py-2.5 border-b border-slate-100 last:border-b-0 ${
+                                alert.isRead ? "bg-white" : "bg-emerald-50/50"
                               }`}
                             >
                               <div className="flex items-start gap-3">
                                 <div
-                                  className={`mt-0.5 w-8 h-8 rounded-full flex items-center justify-center flex-shrink-0 ${
+                                  className={`mt-2 h-2 w-2 rounded-full flex-shrink-0 ${
                                     alert.isRead
-                                      ? "bg-slate-100 text-slate-500"
-                                      : "bg-warning-100 text-warning-700"
+                                      ? "bg-slate-300"
+                                      : "bg-emerald-400 shadow-[0_0_0_3px_rgba(52,211,153,0.14)]"
                                   }`}
                                 >
-                                  <AlertTriangle className="w-4 h-4" />
+                                  <span className="sr-only">{alert.isRead ? "Read" : "Unread"}</span>
                                 </div>
 
                                 <div className="min-w-0 flex-1">

@@ -316,13 +316,14 @@ export function Undertime() {
                     <p className="text-xs text-slate-500 mt-1">
                       {record.date} | {record.timeIn}
                     </p>
+                    {record.paidRestId && <p className="mt-1 text-xs font-medium text-brand-700" title={`Paid Rest record ${record.paidRestId}`}>Morning covered by Paid Rest</p>}
                     {record.minutesUndertime !== undefined ? <p className="text-xs text-slate-500 mt-0.5">Undertime: {formatDuration(record.minutesUndertime)}</p> : null}
                     <p className="text-xs text-slate-500 mt-0.5">
                       Source: {record.sourceFileName}
                     </p>
                     <div className="mt-3 flex items-center justify-between gap-3">
                       <div className="min-w-0 text-xs text-slate-600"><p>{record.reason || "No remarks recorded."}</p>{record.informed?.length ? <p className="mt-1">Informed: {record.informed.join(", ")}</p> : null}</div>{/* hrScope === "ITC" && <Button */}
-                      {role === "HR" && <div className="flex flex-wrap justify-end gap-2"><MainMoveToService type="undertime" recordId={record.id} />{hrScope === "ITC" && <><Button size="sm" variant="secondary" leftIcon={<Pencil className="h-3.5 w-3.5" />} onClick={() => openGeneratedEdit(record)}>Edit Details</Button><Button size="sm" variant="secondary" onClick={() => void openMoveToService(record)}>Move to Service</Button></>}{(hrScope === "ITC" || hrScope === "MAIN") && <Button size="sm" variant="primary" onClick={() => setHalfDayTarget(record)}>Move to Half-Day</Button>}</div>}
+                      {role === "HR" && <div className="flex flex-wrap justify-end gap-2"><MainMoveToService type="undertime" recordId={record.id} />{hrScope === "ITC" && <><Button size="sm" variant="secondary" leftIcon={<Pencil className="h-3.5 w-3.5" />} onClick={() => openGeneratedEdit(record)}>Edit Details</Button><Button size="sm" variant="secondary" onClick={() => void openMoveToService(record)}>Move to Service</Button></>}{!record.paidRestId && (hrScope === "ITC" || hrScope === "MAIN") && <Button size="sm" variant="primary" onClick={() => setHalfDayTarget(record)}>Move to Half-Day</Button>}</div>}
                     </div>
                   </li>
                 ))}

@@ -11,6 +11,8 @@ export type ServiceEvent = {
   serviceEnd: string | null;
   client: string;
   location: string;
+  latitude?: number | null;
+  longitude?: number | null;
   purpose: string;
   remarks: string;
   requestedBy: string;
@@ -69,6 +71,8 @@ function mapEvent(row: Record<string, unknown>, employeeIds: string[]): ServiceE
     serviceEnd: row.service_end == null ? null : String(row.service_end),
     client: String(row.client ?? ""),
     location: String(row.location ?? ""),
+    latitude: typeof row.latitude === "number" ? row.latitude : null,
+    longitude: typeof row.longitude === "number" ? row.longitude : null,
     purpose: String(row.purpose ?? ""),
     remarks: String(row.remarks ?? ""),
     requestedBy: String(row.requested_by ?? ""),
@@ -83,15 +87,35 @@ function mapEvent(row: Record<string, unknown>, employeeIds: string[]): ServiceE
 
 export async function listServiceEvents(workspace: ServiceWorkspace): Promise<ServiceEvent[]> {
   const db = client();
-  const [{ data: events, error: eventError }, { data: links, error: linkError }] = await Promise.all([
-    db.from("service_events").select("*").eq("workspace", workspace).eq("is_deleted", false).order("service_start", { ascending: false }),
-    db.from("service_event_employees").select("service_event_id, employee_id").eq("workspace", workspace),
-  ]);
-  if (eventError) throw eventError;
-  if (linkError) throw linkError;
+  const pageSize = 1000;
+  const loadEvents = async () => {
+    const rows: Record<string, unknown>[] = [];
+    for (let offset = 0; ; offset += pageSize) {
+      const { data, error } = await db.from("service_events").select("*")
+        .eq("workspace", workspace).eq("is_deleted", false)
+        .order("service_start", { ascending: false }).order("id", { ascending: true })
+        .range(offset, offset + pageSize - 1);
+      if (error) throw error;
+      rows.push(...(data ?? []));
+      if ((data ?? []).length < pageSize) return rows;
+    }
+  };
+  const loadLinks = async () => {
+    const rows: { service_event_id: string; employee_id: string }[] = [];
+    for (let offset = 0; ; offset += pageSize) {
+      const { data, error } = await db.from("service_event_employees")
+        .select("service_event_id, employee_id").eq("workspace", workspace)
+        .order("service_event_id", { ascending: true }).order("employee_id", { ascending: true })
+        .range(offset, offset + pageSize - 1);
+      if (error) throw error;
+      rows.push(...(data ?? []));
+      if ((data ?? []).length < pageSize) return rows;
+    }
+  };
+  const [events, links] = await Promise.all([loadEvents(), loadLinks()]);
   const byEvent = new Map<string, string[]>();
-  (links ?? []).forEach((link) => byEvent.set(String(link.service_event_id), [...(byEvent.get(String(link.service_event_id)) ?? []), String(link.employee_id)]));
-  return (events ?? []).map((row) => mapEvent(row as Record<string, unknown>, byEvent.get(String((row as { id: string }).id)) ?? []));
+  links.forEach((link) => byEvent.set(String(link.service_event_id), [...(byEvent.get(String(link.service_event_id)) ?? []), String(link.employee_id)]));
+  return events.map((row) => mapEvent(row, byEvent.get(String(row.id)) ?? []));
 }
 
 export async function createServiceEvent(input: ServiceEventInput) {
@@ -136,6 +160,16 @@ export async function updateServiceEvent(id: string, input: ServiceEventInput) {
   if (error) throwServiceRpcError("update Service record", error);
 }
 
+export async function updateItcServiceAuthorization(id: string, names: Pick<ServiceEvent, "requestedBy" | "authorizedBy" | "approvedBy">) {
+  const { error } = await client().rpc("update_itc_service_authorization", {
+    p_id: id,
+    p_requested_by: names.requestedBy.trim(),
+    p_authorized_by: names.authorizedBy.trim(),
+    p_approved_by: names.approvedBy.trim(),
+  });
+  if (error) throwServiceRpcError("update Service authorization", error);
+}
+
 export async function suggestServiceReference(workspace: ServiceWorkspace): Promise<string> {
   const { data, error } = await client().rpc("service_reference", { p_workspace: workspace, p_year: null });
   if (error) throwServiceRpcError("load Service reference", error);
@@ -145,6 +179,11 @@ export async function suggestServiceReference(workspace: ServiceWorkspace): Prom
 export async function cancelServiceEvent(id: string, workspace: ServiceWorkspace) {
   const { error } = await client().rpc("cancel_service_event", { p_id: id, p_workspace: workspace });
   if (error) throw error;
+}
+
+export async function restoreCancelledServiceEvent(id: string, workspace: ServiceWorkspace, status: "in_service" | "completed") {
+  const { error } = await client().rpc("restore_cancelled_service_event", { p_id: id, p_workspace: workspace, p_status: status });
+  if (error) throwServiceRpcError("restore Service record", error);
 }
 
 export type MainServiceAttendanceType = "absence" | "half_day" | "undertime";

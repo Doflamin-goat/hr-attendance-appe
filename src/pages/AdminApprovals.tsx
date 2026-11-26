@@ -107,7 +107,7 @@ export function AdminApprovals() {
               {pending.map((item) => {
                 const canReview = Boolean(item.lateRecordId);
                 return (
-                  <li key={item.id} className="rounded-xl border border-warning-200 bg-white p-4 shadow-sm ring-1 ring-warning-100/60 sm:p-5">
+                  <li key={item.id} className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div className="flex min-w-0 items-center gap-2"><EmployeeAvatar name={item.name} size="sm" /><p className="truncate font-semibold text-slate-900">{item.name}</p></div>
                       <Badge tone="warning">Pending</Badge>

@@ -2,22 +2,25 @@ import { useMemo, useState } from "react";
 import { Eye, Save } from "lucide-react";
 import { useAuth } from "../../context/AuthContext";
 import type { Employee } from "../../services/employeeService";
-import { cancelPendingLeaveRequest, removeLeaveRequest, setEmployeeRemainingLeave, type EmployeeLeaveAdjustment, type LeaveRequest } from "../../services/leaveService";
-import { adjustmentPartsToMinutes, ANNUAL_LEAVE_ENTITLEMENT_MINUTES, calculateAnnualLeaveTotals, countRejectedLeaveRequests, formatLeaveDate, formatLeaveRequestDuration, formatLeaveStatus, formatLeaveTime, formatLeaveNormalizedUnits, LEAVE_WORKDAY_MINUTES } from "../../utils/leaveRules";
-import { AlertMessage, Badge, Button, Card, EmptyState, Input, SectionHeader, Select } from "../ui";
+import { cancelPendingLeaveRequest, removeLeaveRequest, setEmployeeRemainingLeave, setEmployeeVLEntitlement, type EmployeeLeaveAdjustment, type EmployeeVLEntitlement, type LeaveRequest } from "../../services/leaveService";
+import { adjustmentPartsToMinutes, ANNUAL_LEAVE_ENTITLEMENT_MINUTES, leaveBucketTotals, formatLeaveNormalizedUnits, LEAVE_WORKDAY_MINUTES, LEAVE_NORMALIZED_UNITS_PER_MINUTE } from "../../utils/leaveRules";
+import { AlertMessage, Button, Card, EmptyState, Input, SectionHeader, Select } from "../ui";
 import { EmployeeAvatar } from "../employees/EmployeeAvatar";
 import { EmployeeFilterCombobox } from "../employees/EmployeeFilterCombobox";
-import { dateFilterDates, dateFilterMonths, matchesDateFilters } from "../../utils/attendanceForms";
+import { LeaveHistoryModal } from "./LeaveHistoryModal";
+import { ServiceModal } from "../ServiceModal";
 
 type Props = {
   employees: Employee[];
   requests: LeaveRequest[];
+  historyRequests: LeaveRequest[];
   adjustments: EmployeeLeaveAdjustment[];
+  vlEntitlements: EmployeeVLEntitlement[];
+  vlEntitlementsUnavailable?: boolean;
   year: string;
   onYearChange: (year: string) => void;
   canEditAdjustments?: boolean;
   onAdjustmentSaved?: () => Promise<void>;
-  showRejectedRequests?: boolean;
 };
 
 type Draft = { days: string; hours: string; minutes: string };
@@ -30,38 +33,52 @@ function parts(total: number): Draft {
   };
 }
 
-export function LeaveRegistry({ employees, requests, adjustments, year, onYearChange, canEditAdjustments = false, onAdjustmentSaved, showRejectedRequests = false }: Props) {
+export function LeaveRegistry({ employees, requests, historyRequests, adjustments, vlEntitlements, vlEntitlementsUnavailable = false, year, onYearChange, canEditAdjustments = false, onAdjustmentSaved }: Props) {
   // The registry previously used `grid items-start gap-3 sm:grid-cols-[minmax(0,1fr)_180px]` and label={hrScope === "ITC" ? "Year" : undefined}; the expanded row now adds Month and Exact Date filters.
   const { user, hrScope } = useAuth();
   const [search, setSearch] = useState("");
   const [filterEmployeeId, setFilterEmployeeId] = useState("");
-  const [historyMonth, setHistoryMonth] = useState("all");
-  const [historyDate, setHistoryDate] = useState("all");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [editingId, setEditingId] = useState("");
   const [draft, setDraft] = useState<Draft>(parts(0));
   const [busy, setBusy] = useState(false);
+  const [vlEditingId, setVLEditingId] = useState("");
+  const [vlDraft, setVLDraft] = useState<Draft>(parts(0));
+  const [activeEditor, setActiveEditor] = useState<"sil" | "vl" | null>(null);
   const [feedback, setFeedback] = useState<{ type: "success" | "error"; message: string } | null>(null);
   const yearNumber = Number(year);
-  const years = useMemo(() => Array.from(new Set([String(new Date().getFullYear()), ...requests.map((item) => item.leaveDate.slice(0, 4)), ...adjustments.map((item) => String(item.leaveYear))])).sort((a, b) => b.localeCompare(a)), [requests, adjustments]);
+  const years = useMemo(() => Array.from(new Set([String(new Date().getFullYear()), ...historyRequests.map((item) => item.leaveDate.slice(0, 4)), ...adjustments.map((item) => String(item.leaveYear))])).sort((a, b) => b.localeCompare(a)), [historyRequests, adjustments]);
   const visibleEmployees = useMemo(() => employees.filter((employee) => hrScope === "ITC" ? !filterEmployeeId || employee.id === filterEmployeeId : employee.fullName.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())), [employees, filterEmployeeId, hrScope, search]);
   const selected = employees.find((employee) => employee.id === selectedId) ?? null;
-  const selectedHistoryDates = useMemo(() => requests.filter((item) => item.employeeId === selectedId && item.leaveDate.startsWith(year)).map((item) => item.leaveDate), [requests, selectedId, year]);
-  const historyMonths = useMemo(() => dateFilterMonths(selectedHistoryDates, year), [selectedHistoryDates, year]);
-  const historyDates = useMemo(() => dateFilterDates(selectedHistoryDates, year, historyMonth), [selectedHistoryDates, year, historyMonth]);
-  const selectedHistory = requests.filter((item) => item.employeeId === selectedId && matchesDateFilters(item.leaveDate, year, historyMonth, historyDate)).sort((a, b) => b.leaveDate.localeCompare(a.leaveDate));
+  const selectedHistory = historyRequests.filter((item) => item.employeeId === selectedId).sort((a, b) => b.leaveDate.localeCompare(a.leaveDate) || b.submittedAt.localeCompare(a.submittedAt));
 
   const totals = (employeeId: string) => {
     const annual = requests.filter((item) => item.employeeId === employeeId && item.leaveDate.startsWith(year));
     const adjustment = adjustments.find((item) => item.employeeId === employeeId && item.leaveYear === yearNumber)?.adjustmentMinutes ?? 0;
-    return calculateAnnualLeaveTotals(annual, yearNumber, adjustment);
+    const vlEntitlement = vlEntitlements.find((item) => item.employeeId === employeeId && item.leaveYear === yearNumber)?.entitlementUnits ?? null;
+    return { sil: leaveBucketTotals(annual, yearNumber, "SIL", adjustment, null), vl: leaveBucketTotals(annual, yearNumber, "VL", 0, vlEntitlement), vlEntitlement };
   };
-  const rejectedRequests = (employeeId: string) => countRejectedLeaveRequests(requests, employeeId, yearNumber, "WAIS");
 
   const beginEdit = (employeeId: string) => {
     setEditingId(employeeId);
-    setDraft(parts(totals(employeeId).remaining));
+    setDraft(parts(Math.round(totals(employeeId).sil.remainingUnits / LEAVE_NORMALIZED_UNITS_PER_MINUTE)));
     setFeedback(null);
+  };
+
+  const saveVL = async () => {
+    if (![vlDraft.days, vlDraft.hours, vlDraft.minutes].every((value) => /^\d+$/.test(value))
+      || Number(vlDraft.hours) > 7 || Number(vlDraft.minutes) > 59) {
+      setFeedback({ type: "error", message: "Enter whole VL values using 0–7 hours and 0–59 minutes." }); return;
+    }
+    setBusy(true); setFeedback(null);
+    try {
+      await setEmployeeVLEntitlement(vlEditingId, yearNumber,
+        adjustmentPartsToMinutes(Number(vlDraft.days), Number(vlDraft.hours), Number(vlDraft.minutes)) * LEAVE_NORMALIZED_UNITS_PER_MINUTE);
+      await onAdjustmentSaved?.();
+      setFeedback({ type: "success", message: "VL entitlement updated." });
+      setActiveEditor(null);
+    } catch (error) { setFeedback({ type: "error", message: error instanceof Error ? error.message : "Could not save VL entitlement." }); }
+    finally { setBusy(false); }
   };
 
   const save = async () => {
@@ -70,14 +87,15 @@ export function LeaveRegistry({ employees, requests, adjustments, year, onYearCh
       setFeedback({ type: "error", message: "Enter whole values using 0–7 hours and 0–59 minutes." }); return;
     }
     if (minutes > ANNUAL_LEAVE_ENTITLEMENT_MINUTES) {
-      setFeedback({ type: "error", message: "Remaining leave cannot exceed the 5-day annual entitlement." }); return;
+      setFeedback({ type: "error", message: "SIL balance cannot exceed the 5-day entitlement." }); return;
     }
     setBusy(true); setFeedback(null);
     try {
       await setEmployeeRemainingLeave({ employeeId: editingId, leaveYear: yearNumber, remainingMinutes: minutes, remarks: "" });
       await onAdjustmentSaved?.();
-      setFeedback({ type: "success", message: "Remaining leave updated successfully." });
-    } catch (error) { setFeedback({ type: "error", message: error instanceof Error ? error.message : "Could not save remaining leave." }); }
+      setFeedback({ type: "success", message: "SIL balance updated successfully." });
+      setActiveEditor(null);
+    } catch (error) { setFeedback({ type: "error", message: error instanceof Error ? error.message : "Could not save SIL balance." }); }
     finally { setBusy(false); }
   };
 
@@ -100,12 +118,63 @@ export function LeaveRegistry({ employees, requests, adjustments, year, onYearCh
 
   return <div className="min-w-0 space-y-5">
     <Card>
-      <SectionHeader title="Annual Leave Registry" description="Every active Employee Master record is shown, including employees with no leave requests." />
+      <SectionHeader title="Leave Registry" description="SIL and VL balances for active employees." actions={canEditAdjustments && <>
+        <Button size="sm" variant="secondary" onClick={() => { setFeedback(null); setActiveEditor("sil"); }}>Edit SIL</Button>
+        <Button size="sm" variant="secondary" onClick={() => { setFeedback(null); setActiveEditor("vl"); }}>Edit VL</Button>
+      </>} />
       {feedback && <div className="mt-4"><AlertMessage tone={feedback.type} message={feedback.message} onDismiss={() => setFeedback(null)} /></div>}
-      <div className="mt-5 grid items-start gap-3 sm:grid-cols-2 xl:grid-cols-4">{hrScope === "ITC" ? <EmployeeFilterCombobox employees={employees} selectedEmployeeId={filterEmployeeId} onChange={setFilterEmployeeId} /> : <Input type="search" placeholder="Search employee" value={search} onChange={(event) => setSearch(event.target.value)} />}<Select label="Year" aria-label="Leave year" value={year} onChange={(event) => { onYearChange(event.target.value); setSelectedId(null); setEditingId(""); setHistoryMonth("all"); setHistoryDate("all"); }}>{years.map((item) => <option key={item}>{item}</option>)}</Select><Select label="Month" value={historyMonth} onChange={(event) => { setHistoryMonth(event.target.value); setHistoryDate("all"); }}><option value="all">All Months</option>{historyMonths.map((item) => <option key={item} value={item}>{new Date(2000, Number(item) - 1, 1).toLocaleDateString("en-US", { month: "long" })}</option>)}</Select><Select label="Exact Date" value={historyDate} onChange={(event) => setHistoryDate(event.target.value)}><option value="all">All Dates</option>{historyDates.map((item) => <option key={item} value={item}>{new Date(`${item}T00:00:00`).toLocaleDateString("en-US")}</option>)}</Select></div>
-      {canEditAdjustments && <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-4"><p className="text-sm font-semibold text-slate-900">Edit Remaining Leave</p><p className="mt-1 text-xs text-slate-500">Set the employee's current remaining leave for the selected calendar year. Future approved leave deducts normally.</p><div className="mt-4 space-y-4"><Select label="Employee Name" value={editingId} onChange={(event) => event.target.value ? beginEdit(event.target.value) : setEditingId("")}><option value="">Select employee</option>{employees.map((employee) => <option key={employee.id} value={employee.id}>{employee.fullName}</option>)}</Select><div><p className="mb-2 text-sm font-medium text-slate-700">Remaining Leave</p><div className="grid gap-3 sm:grid-cols-3"><Input label="Days" type="number" min="0" max="5" value={draft.days} disabled={!editingId} onChange={(event) => setDraft({ ...draft, days: event.target.value })} placeholder="0" /><Input label="Hours" type="number" min="0" max="7" value={draft.hours} disabled={!editingId} onChange={(event) => setDraft({ ...draft, hours: event.target.value })} placeholder="0" /><Input label="Minutes" type="number" min="0" max="59" value={draft.minutes} disabled={!editingId} onChange={(event) => setDraft({ ...draft, minutes: event.target.value })} placeholder="0" /></div></div><Button disabled={!editingId || busy} leftIcon={<Save className="h-4 w-4" />} onClick={() => void save()}>Save Remaining Leave</Button></div></div>}
-      <div className="mt-5 min-w-0 overflow-x-auto"><table className="w-full table-auto text-left text-sm min-w-[860px] md:min-w-0"><thead className="border-b border-slate-200 text-xs uppercase tracking-wide text-slate-500"><tr><th className="px-3 py-3">Employee</th><th className="px-3 py-3">Employer</th><th className="px-3 py-3">Annual Entitlement</th><th className="px-3 py-3">Approved Leave</th><th className="px-3 py-3">Pending Leave</th>{showRejectedRequests && <th className="px-3 py-3">Rejected Requests</th>}<th className="px-3 py-3">Remaining Leave</th><th className="px-3 py-3">View History</th></tr></thead><tbody>{visibleEmployees.map((employee) => { const value = totals(employee.id); return <tr key={employee.id} className="border-b border-slate-100"><td className="px-3 py-4 font-medium text-slate-900"><div className="flex min-w-0 items-start gap-2"><EmployeeAvatar employeeId={employee.id} name={employee.fullName} profilePhotoPath={employee.profilePhotoPath} size="sm" /><span className="min-w-0 break-words">{employee.fullName}</span></div></td><td className="px-3 py-4"><Badge tone="neutral">{employee.employer}</Badge></td><td className="px-3 py-4">{formatLeaveNormalizedUnits(ANNUAL_LEAVE_ENTITLEMENT_MINUTES * 15)}</td><td className="px-3 py-4">{value.approvedUnits > 0 ? formatLeaveNormalizedUnits(value.approvedUnits) : ""}</td><td className="px-3 py-4">{value.pendingUnits > 0 ? formatLeaveNormalizedUnits(value.pendingUnits) : ""}</td>{showRejectedRequests && <td className="px-3 py-4">{rejectedRequests(employee.id) || ""}</td>}<td className="px-3 py-4 font-semibold text-slate-900">{formatLeaveNormalizedUnits(value.remaining * 15)}</td><td className="px-3 py-4"><Button size="sm" variant="secondary" leftIcon={<Eye className="h-3.5 w-3.5" />} onClick={() => setSelectedId(employee.id)}>View History</Button></td></tr>; })}</tbody></table>{visibleEmployees.length === 0 && <EmptyState title="No active employees found" description="Adjust the search or add an active employee in Employee Master." bordered={false} />}</div>
+      <div className="mt-5 grid items-start gap-3 sm:grid-cols-2 xl:grid-cols-2">{hrScope === "ITC" ? <EmployeeFilterCombobox employees={employees} selectedEmployeeId={filterEmployeeId} onChange={setFilterEmployeeId} /> : <Input type="search" placeholder="Search employee" value={search} onChange={(event) => setSearch(event.target.value)} />}<Select label="Year" aria-label="Leave year" value={year} onChange={(event) => { onYearChange(event.target.value); setSelectedId(null); setEditingId(""); }}>{years.map((item) => <option key={item}>{item}</option>)}</Select></div>
+      <div className="mt-5 min-w-0 overflow-x-auto">
+        <table className="w-full min-w-[540px] table-auto text-left text-sm">
+          <thead className="border-b border-slate-200 text-xs uppercase tracking-wide text-slate-500">
+            <tr><th className="px-3 py-3">Employee</th><th className="px-3 py-3">SIL Leave</th><th className="px-3 py-3">VL Leave</th><th className="px-3 py-3">Action</th></tr>
+          </thead>
+          <tbody>{visibleEmployees.map((employee) => {
+            const value = totals(employee.id);
+            return <tr key={employee.id} className="border-b border-slate-100">
+              <td className="px-3 py-4 font-medium text-slate-900"><div className="flex min-w-0 items-start gap-2">
+                <EmployeeAvatar employeeId={employee.id} name={employee.fullName} profilePhotoPath={employee.profilePhotoPath} size="sm" />
+                <span className="min-w-0 break-words">{employee.fullName}<span className="block text-xs font-normal text-slate-500">{employee.employer}</span></span>
+              </div></td>
+              <td className="px-3 py-4 font-semibold text-slate-900">{formatLeaveNormalizedUnits(value.sil.remainingUnits)}</td>
+              <td className="px-3 py-4 font-semibold text-slate-900">{vlEntitlementsUnavailable ? <span className="font-normal text-danger-700">Unavailable</span> : value.vl.entitled ? formatLeaveNormalizedUnits(value.vl.remainingUnits) : <span className="font-normal text-slate-500">Not entitled</span>}</td>
+              <td className="px-3 py-4"><Button size="sm" variant="secondary" leftIcon={<Eye className="h-3.5 w-3.5" />} onClick={() => setSelectedId(employee.id)}>View History</Button></td>
+            </tr>;
+          })}</tbody>
+        </table>
+        {visibleEmployees.length === 0 && <EmptyState title="No active employees found" description="Adjust the search or add an active employee in Employee Master." bordered={false} />}
+      </div>
     </Card>
-    {selected && <Card><SectionHeader title={`${selected.fullName} — ${year} History`} description="Active leave requests for the selected calendar year." />{selectedHistory.length === 0 ? <EmptyState title="No leave requests" description={`This employee has no leave requests in ${year}.`} bordered={false} /> : <div className="mt-4 overflow-x-auto"><table className="min-w-[1040px] w-full text-left text-sm"><thead className="border-b border-slate-200 text-xs uppercase tracking-wide text-slate-500"><tr><th className="px-3 py-3">Date</th><th className="px-3 py-3">Start–End</th><th className="px-3 py-3">Duration</th><th className="px-3 py-3">Reason</th><th className="px-3 py-3">Informed</th><th className="px-3 py-3">Attendance</th><th className="px-3 py-3">Decision</th><th className="px-3 py-3">Review Remarks</th>{canEditAdjustments && <th className="px-3 py-3">HR Action</th>}</tr></thead><tbody>{selectedHistory.map((item) => <tr key={item.id} className="border-b border-slate-100"><td className="px-3 py-3">{formatLeaveDate(item.leaveDate)}</td><td className="px-3 py-3">{formatLeaveTime(item.startTime)}–{formatLeaveTime(item.endTime)}</td><td className="px-3 py-3">{formatLeaveRequestDuration(item.leaveDate, item.startTime, item.endTime, item.durationMinutes)}</td><td className="px-3 py-3">{item.reason}</td><td className="px-3 py-3">{item.informedParties.join(", ")}</td><td className="px-3 py-3">{item.attendanceClassification ? <Badge tone={item.attendanceClassification === "excused" ? "success" : "warning"}>{item.attendanceClassification === "excused" ? "Excused" : "Unexcused"}</Badge> : "Not recorded"}</td><td className="px-3 py-3"><Badge tone={item.status === "approved" ? "success" : item.status === "rejected" ? "danger" : "warning"}>{formatLeaveStatus(item.status)}</Badge></td><td className="px-3 py-3">{item.reviewRemarks ?? "—"}</td>{canEditAdjustments && <td className="px-3 py-3">{item.status === "pending" && item.submittedBy === user?.id ? <Button size="sm" variant="danger" onClick={() => void changeRequest(item)}>Cancel Request</Button> : item.status === "approved" || item.status === "rejected" ? <Button size="sm" variant="danger" onClick={() => void changeRequest(item)}>Remove</Button> : null}</td>}</tr>)}</tbody></table></div>}</Card>}
+    {canEditAdjustments && activeEditor === "sil" && <ServiceModal compact compactContent title="Edit SIL Leave" onClose={() => setActiveEditor(null)}>
+      <div className="space-y-4">
+        <p className="text-xs text-slate-500">Set the employee's SIL remaining balance for the selected calendar year. Future approved SIL deducts normally.</p>
+        {feedback && <AlertMessage tone={feedback.type} message={feedback.message} onDismiss={() => setFeedback(null)} />}
+        <EmployeeFilterCombobox label="Employee Name" employees={employees} selectedEmployeeId={editingId} onChange={(id) => { if (id) beginEdit(id); else { setEditingId(""); setDraft(parts(0)); } }} />
+        <div><p className="mb-2 text-sm font-medium text-slate-700">SIL Leave</p><div className="grid gap-3 sm:grid-cols-3">
+          <Input label="Days" type="number" min="0" max="5" value={draft.days} disabled={!editingId} onChange={(event) => setDraft({ ...draft, days: event.target.value })} placeholder="0" />
+          <Input label="Hours" type="number" min="0" max="7" value={draft.hours} disabled={!editingId} onChange={(event) => setDraft({ ...draft, hours: event.target.value })} placeholder="0" />
+          <Input label="Minutes" type="number" min="0" max="59" value={draft.minutes} disabled={!editingId} onChange={(event) => setDraft({ ...draft, minutes: event.target.value })} placeholder="0" />
+        </div></div>
+        <div className="flex justify-end gap-2 border-t border-slate-200 pt-3"><Button variant="secondary" onClick={() => setActiveEditor(null)}>Cancel</Button><Button disabled={!editingId || busy} leftIcon={<Save className="h-4 w-4" />} onClick={() => void save()}>Save SIL Balance</Button></div>
+      </div>
+    </ServiceModal>}
+    {canEditAdjustments && activeEditor === "vl" && <ServiceModal compact compactContent title="Edit VL Leave" onClose={() => setActiveEditor(null)}>
+      <div className="space-y-4">
+        <p className="text-xs text-slate-500">Set the employee's total VL entitlement. Approved and pending VL requests remain accounted for in the remaining balance. Employees without a saved entitlement remain Not entitled until configured.</p>
+        {vlEntitlementsUnavailable && <p role="alert" className="text-xs text-danger-700">VL entitlement data is unavailable. Reload it before editing to avoid overwriting an unknown balance.</p>}
+        {feedback && <AlertMessage tone={feedback.type} message={feedback.message} onDismiss={() => setFeedback(null)} />}
+        <EmployeeFilterCombobox label="Employee Name" employees={employees} selectedEmployeeId={vlEditingId} disabled={vlEntitlementsUnavailable} onChange={(id) => {
+          setVLEditingId(id);
+          setVLDraft(parts(Math.round((totals(id).vlEntitlement ?? 0) / LEAVE_NORMALIZED_UNITS_PER_MINUTE)));
+        }} />
+        <div><p className="mb-2 text-sm font-medium text-slate-700">Total VL Entitlement</p><div className="grid gap-3 sm:grid-cols-3">
+          <Input label="Days" type="number" min="0" value={vlDraft.days} disabled={!vlEditingId || vlEntitlementsUnavailable} onChange={(event) => setVLDraft({ ...vlDraft, days: event.target.value })} placeholder="0" />
+          <Input label="Hours" type="number" min="0" max="7" value={vlDraft.hours} disabled={!vlEditingId || vlEntitlementsUnavailable} onChange={(event) => setVLDraft({ ...vlDraft, hours: event.target.value })} placeholder="0" />
+          <Input label="Minutes" type="number" min="0" max="59" value={vlDraft.minutes} disabled={!vlEditingId || vlEntitlementsUnavailable} onChange={(event) => setVLDraft({ ...vlDraft, minutes: event.target.value })} placeholder="0" />
+        </div></div>
+        <div className="flex justify-end gap-2 border-t border-slate-200 pt-3"><Button variant="secondary" onClick={() => setActiveEditor(null)}>Cancel</Button><Button disabled={!vlEditingId || busy || vlEntitlementsUnavailable} leftIcon={<Save className="h-4 w-4" />} onClick={() => void saveVL()}>Save VL Entitlement</Button></div>
+      </div>
+    </ServiceModal>}
+    {selected && <LeaveHistoryModal employeeName={selected.fullName} requests={selectedHistory} canEditAdjustments={canEditAdjustments} currentUserId={user?.id} onClose={() => setSelectedId(null)} onChangeRequest={(item) => void changeRequest(item)} />}
   </div>;
 }

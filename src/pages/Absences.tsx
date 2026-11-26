@@ -7,8 +7,10 @@ import { EmployeeFilterCombobox } from "../components/employees/EmployeeFilterCo
 import { useAuth } from "../context/AuthContext";
 import { UserX, Plus, Trash2, Search, Pencil, SlidersHorizontal } from "lucide-react";
 import { loadCrossWorkspaceAbsences } from "../services/attendanceService";
+import { listLeaveRequests, type LeaveRequest } from "../services/leaveService";
 import { matchesDateScope } from "../utils/attendanceForms";
 import { informedPeopleForScope } from "../utils/informedPeople";
+import { displayAttendanceCount } from "../utils/displayValues";
 import { InformedPersonChips } from "../components/attendance/InformedPersonChips";
 import type { AbsentRecord } from "../context/AttendanceContext";
 import {
@@ -64,6 +66,17 @@ export function Absences({ readOnly = false }: { readOnly?: boolean }) {
   const { activeEmployees } = useEmployees();
 
   const [formData, setFormData] = useState({ employeeId: "", name: "", reason: "", date: "", informed: [] as string[] });
+  const [activeLeaveRequests, setActiveLeaveRequests] = useState<LeaveRequest[]>([]);
+  useEffect(() => {
+    if (readOnly || !workspace) return;
+    let active = true;
+    void listLeaveRequests(workspace).then((rows) => {
+      if (active) setActiveLeaveRequests(rows.filter((row) => row.status === "pending" || row.status === "approved"));
+    }).catch(() => { if (active) setActiveLeaveRequests([]); });
+    return () => { active = false; };
+  }, [readOnly, workspace]);
+  const coveringLeave = activeLeaveRequests.find((row) =>
+    row.employeeId === formData.employeeId && row.leaveDate === formData.date);
   const informedOptions = informedPeopleForScope(hrScope);
   const [feedback, setFeedback] = useState<{
     type: "success" | "error";
@@ -95,7 +108,6 @@ export function Absences({ readOnly = false }: { readOnly?: boolean }) {
   const [selectedEmployee, setSelectedEmployee] = useState<string>("all");
   const [search, setSearch] = useState("");
   const [itcEmployeeId, setItcEmployeeId] = useState("");
-  const [sortOrder, setSortOrder] = useState<"newest" | "oldest">("newest");
   const [recordType, setRecordType] = useState<"system_generated" | "manual">("manual");
   const yearOptions = useMemo(() => Array.from(new Set(sourceAbsences.map((record) => String(getSafeDate(record.date).getFullYear())))).sort((a, b) => b.localeCompare(a)), [sourceAbsences]);
   const employeeOptions = useMemo(() => Array.from(new Set(sourceAbsences.map((record) => record.name))).sort((a, b) => a.localeCompare(b)), [sourceAbsences]);
@@ -115,8 +127,8 @@ export function Absences({ readOnly = false }: { readOnly?: boolean }) {
       return record.name.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase());
     });
 
-    return [...filtered].sort((a, b) => (sortOrder === "newest" ? 1 : -1) * (getSafeDate(b.date).getTime() - getSafeDate(a.date).getTime()));
-  }, [sourceAbsences, selectedMonth, selectedYear, selectedEmployee, search, sortOrder, readOnly, recordType, selectedMonthScope, selectedDayScope, hrScope, itcEmployeeId, itcEmployee?.fullName]);
+    return [...filtered].sort((a, b) => getSafeDate(b.date).getTime() - getSafeDate(a.date).getTime());
+  }, [sourceAbsences, selectedMonth, selectedYear, selectedEmployee, search, readOnly, recordType, selectedMonthScope, selectedDayScope, hrScope, itcEmployeeId, itcEmployee?.fullName]);
 
   const employeeSummary = useMemo(() => {
     const summaryName = hrScope === "ITC" && !readOnly ? itcEmployee?.fullName : selectedEmployee === "all" ? undefined : selectedEmployee;
@@ -135,6 +147,11 @@ export function Absences({ readOnly = false }: { readOnly?: boolean }) {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setFeedback(null);
+
+    if (coveringLeave) {
+      setFeedback({ type: "error", message: `Cannot mark ${formData.name} absent on ${formData.date}. A ${coveringLeave.status} ${coveringLeave.leaveType} Leave already covers this period.` });
+      return;
+    }
 
     if (!formData.employeeId || !formData.name || !formData.reason || !formData.date) {
       setFeedback({
@@ -217,7 +234,7 @@ export function Absences({ readOnly = false }: { readOnly?: boolean }) {
           <Textarea label="Reason" value={editReason} onChange={(event) => setEditReason(event.target.value)} rows={3} />
           <div>
             <div className="mt-2 space-y-2">
-              <SearchableCombobox label="Add informed person (optional)" placeholder="Search or add a name" options={informedOptions.filter((person) => !editInformed.includes(person)).map((person) => ({ id: person, label: person }))} onSelect={(person) => setEditInformed([...editInformed, person.label])} onCreateCustom={(person) => setEditInformed([...editInformed, person])} />
+              <SearchableCombobox label="Add informed person (Optional)" placeholder="Search or add a name" options={informedOptions.filter((person) => !editInformed.includes(person)).map((person) => ({ id: person, label: person }))} onSelect={(person) => setEditInformed([...editInformed, person.label])} onCreateCustom={(person) => setEditInformed([...editInformed, person])} />
               <InformedPersonChips people={editInformed} onRemove={(person) => setEditInformed(editInformed.filter((value) => value !== person))} />
             </div>
           </div>
@@ -260,6 +277,7 @@ export function Absences({ readOnly = false }: { readOnly?: boolean }) {
                   setFormData({ ...formData, date: e.target.value })
                 }
               />
+              {coveringLeave && <p role="status" className="rounded-lg border border-brand-100 bg-brand-50 px-3 py-2 text-sm text-brand-700">On Leave — {coveringLeave.leaveType}. {coveringLeave.status === "approved" ? "Approved" : "Pending"} Leave covers this period.</p>}
 
               <Textarea
                 label="Reason"
@@ -273,13 +291,14 @@ export function Absences({ readOnly = false }: { readOnly?: boolean }) {
               />
 
               <div>
-                <div className="mt-2 space-y-2"><SearchableCombobox label="Add informed person (optional)" placeholder="Search or add a name" options={informedOptions.filter((person) => !formData.informed.includes(person)).map((person) => ({ id: person, label: person }))} onSelect={(person) => setFormData({ ...formData, informed: [...formData.informed, person.label] })} onCreateCustom={(person) => setFormData({ ...formData, informed: [...formData.informed, person] })} /><InformedPersonChips people={formData.informed} onRemove={(person) => setFormData({ ...formData, informed: formData.informed.filter((value) => value !== person) })} /></div>
+                <div className="mt-2 space-y-2"><SearchableCombobox label="Add informed person (Optional)" placeholder="Search or add a name" options={informedOptions.filter((person) => !formData.informed.includes(person)).map((person) => ({ id: person, label: person }))} onSelect={(person) => setFormData({ ...formData, informed: [...formData.informed, person.label] })} onCreateCustom={(person) => setFormData({ ...formData, informed: [...formData.informed, person] })} /><InformedPersonChips people={formData.informed} onRemove={(person) => setFormData({ ...formData, informed: formData.informed.filter((value) => value !== person) })} /></div>
               </div>
 
               <Button
                 type="submit"
                 variant="primary"
                 fullWidth
+                disabled={Boolean(coveringLeave)}
                 leftIcon={<Plus className="w-4 h-4" />}
               >
                 Save Absence
@@ -324,17 +343,11 @@ export function Absences({ readOnly = false }: { readOnly?: boolean }) {
                 </div>
               </div>
 
-              <div className="border-t border-slate-200 pt-4">
-                <label className="mb-1.5 block text-sm font-semibold text-slate-700">Sort By</label>
-                <div className="flex flex-wrap items-center gap-2">
-                  <Select className="w-full sm:w-[220px]" value={sortOrder} onChange={(event) => setSortOrder(event.target.value as "newest" | "oldest")}><option value="newest">Newest First</option><option value="oldest">Oldest First</option></Select>
-                  {!readOnly && selectedMonth !== "all" && <Button variant="danger" leftIcon={<Trash2 className="w-4 h-4" />} onClick={() => setConfirmDelete(true)}>Delete Month</Button>}
-                </div>
-              </div>
+              {!readOnly && selectedMonth !== "all" && <div className="flex justify-end border-t border-slate-200 pt-4"><Button variant="danger" leftIcon={<Trash2 className="w-4 h-4" />} onClick={() => setConfirmDelete(true)}>Delete Month</Button></div>}
             </div>
           </Card>
 
-          {employeeSummary && <Card><div className="grid gap-4 sm:grid-cols-3"><div><p className="text-xs text-slate-500">Absences this month</p><p className="mt-1 text-2xl font-semibold text-slate-900">{employeeSummary.month}</p></div><div><p className="text-xs text-slate-500">Absences this year</p><p className="mt-1 text-2xl font-semibold text-slate-900">{employeeSummary.year}</p></div><div><p className="text-xs text-slate-500">Most frequent reason</p><p className="mt-1 text-sm font-semibold text-slate-900">{employeeSummary.commonReason}</p></div></div></Card>}
+          {employeeSummary && <Card><div className="grid gap-4 sm:grid-cols-3"><div><p className="text-xs text-slate-500">Absences this month</p><p className="mt-1 text-2xl font-semibold text-slate-900">{displayAttendanceCount(employeeSummary.month)}</p></div><div><p className="text-xs text-slate-500">Absences this year</p><p className="mt-1 text-2xl font-semibold text-slate-900">{displayAttendanceCount(employeeSummary.year)}</p></div><div><p className="text-xs text-slate-500">Most frequent reason</p><p className="mt-1 text-sm font-semibold text-slate-900">{employeeSummary.commonReason}</p></div></div></Card>}
 
           <Card>
             <SectionHeader

@@ -37,6 +37,7 @@ import {
   type Workspace,
 } from "../services/employeeService";
 import { countUndertimeRecords } from "../utils/attendanceForms";
+import { displayAttendanceCount, displayOptionalValue } from "../utils/displayValues";
 
 type StatusFilter = "active" | "inactive" | "all";
 type WorkspaceFilter = "all" | "APP" | "WAIS" | "WATTS APP" | "M2B";
@@ -63,7 +64,7 @@ type ConfirmState =
   | null;
 
 function formatCount(value: number) {
-  return value > 0 ? value : "—";
+  return displayAttendanceCount(value);
 }
 
 function RowStatusBadge({ status }: { status: EmployeeRow["status"] }) {
@@ -74,7 +75,7 @@ function RowStatusBadge({ status }: { status: EmployeeRow["status"] }) {
 
 function CompanyBadge({ workspace }: { workspace: Workspace | null }) {
   if (!workspace) {
-    return <span className="text-xs text-slate-400">—</span>;
+    return null;
   }
   return <StatusBadge kind={workspace === "APP" ? "app" : "wais"} />;
 }
@@ -356,8 +357,8 @@ export default function EmployeesPage() {
       className: "w-[20%] align-top",
       headerClassName: "w-[20%]",
       render: (row) => (
-        <span className="block break-words text-sm leading-snug text-slate-700" title={row.position || "—"}>
-          {row.position || "—"}
+        <span className="block break-words text-sm leading-snug text-slate-700" title={displayOptionalValue(row.position)}>
+          {displayOptionalValue(row.position)}
         </span>
       ),
     },

@@ -7,6 +7,7 @@ import { MainMoveToService } from "../components/attendance/MainMoveToService";
 import { useEmployees } from "../context/EmployeesContext";
 import { listEligibleItcServices, moveItcGeneratedAttendanceToService, refreshMainServiceAttendance, type ServiceEvent } from "../services/serviceService";
 import { EmployeeAvatar } from "../components/employees/EmployeeAvatar";
+import { listPaidRestServiceRefs } from "../services/paidRestService";
 
 import {
   formatTime12Hour,
@@ -76,6 +77,7 @@ export function HalfDay() {
   } | null>(null);
 
   const [savedRecords, setSavedRecords] = useState<StagedHalfDayRecord[]>([]);
+  const [paidRestServiceRefs, setPaidRestServiceRefs] = useState<Map<string, string>>(new Map());
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<StagedHalfDayRecord | null>(null);
   const [restoreTarget, setRestoreTarget] = useState<StagedHalfDayRecord | null>(null);
@@ -93,7 +95,9 @@ export function HalfDay() {
 
       if (workspace === "WAIS" && hrScope === "MAIN" && role === "HR") await refreshMainServiceAttendance();
       const records = await loadStagedHalfDays(workspace);
+      const refs = await listPaidRestServiceRefs(workspace, [...new Set(records.flatMap(record => record.paidRestId ? [record.paidRestId] : []))]);
       setSavedRecords(records);
+      setPaidRestServiceRefs(refs);
     } catch {
       setFeedback({
         type: "error",
@@ -296,13 +300,13 @@ export function HalfDay() {
                       </div>
                     </div>
 
-                    <Badge tone="info">System Generated</Badge>
+                    <div className="flex flex-wrap items-center gap-2"><Badge tone="info">System Generated</Badge>{record.paidRestId && <Badge tone="success">Paid Rest</Badge>}</div>
                   </div>
                   <div className="mt-3 flex gap-2">
-                    {isSystemGenerated(record) && <MainMoveToService type="half_day" recordId={record.id} onMoved={refreshSavedRecords} />}
-                    {hrScope === "ITC" && role === "HR" && record.sourceType === "attendance_upload" && <Button size="sm" variant="secondary" onClick={() => void openMoveToService(record)}>Move to Service</Button>}
-                    {workspace === "APP" && hrScope === "ITC" && role === "HR" && record.canRestoreToUndertime && <Button size="sm" variant="secondary" disabled={restoringId === record.id} onClick={() => setRestoreTarget(record)}>Restore to Undertime</Button>}
-                    {workspace === "APP" && hrScope === "ITC" && role === "HR" && record.sourceType === "system_generated" && <Button size="sm" variant="danger" disabled={deletingId === record.id} onClick={() => setDeleteTarget(record)}>Delete</Button>}
+                    {!record.paidRestId && isSystemGenerated(record) && <MainMoveToService type="half_day" recordId={record.id} onMoved={refreshSavedRecords} />}
+                    {!record.paidRestId && hrScope === "ITC" && role === "HR" && record.sourceType === "attendance_upload" && <Button size="sm" variant="secondary" onClick={() => void openMoveToService(record)}>Move to Service</Button>}
+                    {!record.paidRestId && workspace === "APP" && hrScope === "ITC" && role === "HR" && record.canRestoreToUndertime && <Button size="sm" variant="secondary" disabled={restoringId === record.id} onClick={() => setRestoreTarget(record)}>Restore to Undertime</Button>}
+                    {!record.paidRestId && workspace === "APP" && hrScope === "ITC" && role === "HR" && record.sourceType === "system_generated" && <Button size="sm" variant="danger" disabled={deletingId === record.id} onClick={() => setDeleteTarget(record)}>Delete</Button>}
                   </div>
 
                   <dl className="mt-4 grid gap-2 text-sm">
@@ -322,7 +326,7 @@ export function HalfDay() {
                       </dt>
 
                       <dd className="text-slate-700">
-                        {record.absentPeriod === "morning"
+                        {record.paidRestId ? "Morning Paid Rest" : record.absentPeriod === "morning"
                           ? "Morning Absent"
                           : "Afternoon Absent"}
                       </dd>
@@ -350,6 +354,7 @@ export function HalfDay() {
                           : record.sourceFileName || "Attendance upload"}
                       </dd>
                     </div>
+                    {record.paidRestId && <div><dt className="text-xs font-medium text-slate-500">Paid Rest Service</dt><dd className="break-words text-slate-700">{paidRestServiceRefs.get(record.paidRestId) ?? "Service unavailable"}</dd></div>}
                   </dl>
                 </li>
               ))}

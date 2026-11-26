@@ -14,7 +14,8 @@ export async function loadAttendanceNotifications(role: AppRole, workspace: stri
     query = query.eq("submitted_by", userData.user.id).in("approval_status", ["approved", "declined"]);
   }
   const { data, error } = await query.order(role === "Admin" ? "submitted_at" : "reviewed_at", { ascending: false });
-  const exemptionRows = error ? [] : data ?? [];
+  if (error) throw error;
+  const exemptionRows = data ?? [];
   const lateIds = exemptionRows.map((item) => item.late_record_id).filter((id): id is number => id != null);
   const lateResult = lateIds.length ? await supabase.from("late_records").select("id, time_in").in("id", lateIds) : { data: [], error: null };
   const lateTimes = new Map((lateResult.data ?? []).map((late) => [String(late.id), String(late.time_in ?? "")]));
@@ -30,6 +31,7 @@ export async function loadAttendanceNotifications(role: AppRole, workspace: stri
   if (role === "Admin") leaveQuery = leaveQuery.eq("status", "pending");
   else leaveQuery = leaveQuery.eq("submitted_by", userData.user.id).in("status", ["approved", "rejected"]);
   const leaveResult = await leaveQuery.order(role === "Admin" ? "submitted_at" : "reviewed_at", { ascending: false });
-  const leaves: AttendanceNotification[] = leaveResult.error ? [] : (leaveResult.data ?? []).map((item) => ({ id: `leave-${item.id}`, audience: role, status: item.status as AttendanceNotification["status"], title: role === "Admin" ? "Leave request needs approval" : item.status === "approved" ? "Leave request approved" : "Leave request rejected", employeeName: item.employee_name, workDate: item.leave_date, lateTime: `${String(item.start_time).slice(0, 5)}–${String(item.end_time).slice(0, 5)}`, createdAt: item.reviewed_at ?? item.submitted_at ?? "" }));
+  if (leaveResult.error) throw leaveResult.error;
+  const leaves: AttendanceNotification[] = (leaveResult.data ?? []).map((item) => ({ id: `leave-${item.id}`, audience: role, status: item.status as AttendanceNotification["status"], title: role === "Admin" ? "Leave request needs approval" : item.status === "approved" ? "Leave request approved" : "Leave request rejected", employeeName: item.employee_name, workDate: item.leave_date, lateTime: `${String(item.start_time).slice(0, 5)}–${String(item.end_time).slice(0, 5)}`, createdAt: item.reviewed_at ?? item.submitted_at ?? "" }));
   return [...exemptions, ...leaves].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
 }

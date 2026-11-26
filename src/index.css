@@ -333,7 +333,127 @@ select {
   animation: ui-spin 0.7s linear infinite;
 }
 
+/* Fine-pointer desktops use an overlaying icon rail; touch devices keep the drawer. */
+.watts-desktop-sidebar {
+  transition: width 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.watts-sidebar-label {
+  transition: opacity 180ms ease-out, transform 180ms ease-out,
+    max-width 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.watts-sidebar-heading {
+  transition: opacity 180ms ease-out, max-height 260ms ease-out,
+    margin-bottom 260ms ease-out;
+}
+
+.watts-sidebar-link {
+  transition: gap 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 180ms ease-out, color 180ms ease-out;
+}
+
+.watts-service-chevron {
+  transition: transform 200ms ease;
+}
+
+.watts-service-submenu {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition: grid-template-rows 200ms ease, opacity 200ms ease;
+}
+
+.watts-service-submenu-open {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.watts-service-submenu-inner {
+  min-height: 0;
+  overflow: hidden;
+}
+
+@keyframes watts-notification-bell-ring {
+  0%, 82%, 100% { transform: rotate(0) translateY(0); }
+  84% { transform: rotate(12deg) translateY(-1px); }
+  87% { transform: rotate(-10deg) translateY(0); }
+  90% { transform: rotate(7deg) translateY(-1px); }
+  93% { transform: rotate(-4deg) translateY(0); }
+  96% { transform: rotate(0) translateY(0); }
+}
+
+@keyframes watts-notification-dot-pulse {
+  0%, 100% { box-shadow: 0 0 0 2px var(--color-white), 0 0 0 2px rgb(16 185 129 / 0); }
+  50% { box-shadow: 0 0 0 2px var(--color-white), 0 0 0 6px rgb(16 185 129 / 0.22); }
+}
+
+.watts-notification-bell-unread {
+  transform-origin: 50% 12%;
+  filter: drop-shadow(0 1px 1px rgb(16 185 129 / 0.35));
+  animation: watts-notification-bell-ring 2.8s ease-in-out infinite;
+}
+
+.watts-notification-badge-pulse {
+  animation: watts-notification-badge-enter 220ms ease-out both, watts-notification-dot-pulse 1.8s ease-out infinite;
+}
+
+@keyframes watts-notification-badge-enter {
+  from { transform: scale(0.55); opacity: 0; }
+  to { transform: scale(1); opacity: 1; }
+}
+
+.watts-notification-badge {
+  transition: opacity 220ms ease-out, transform 220ms ease-out;
+}
+
+.watts-notification-badge-visible {
+  animation: watts-notification-badge-enter 220ms ease-out both;
+}
+
+.watts-notification-badge-visible.watts-notification-badge-pulse {
+  animation: watts-notification-badge-enter 220ms ease-out both, watts-notification-dot-pulse 1.8s ease-out infinite;
+}
+
+.watts-notification-badge-hidden {
+  opacity: 0;
+  transform: scale(0.55);
+}
+
+@media (min-width: 48rem) and (hover: hover) and (pointer: fine) {
+  .watts-desktop-sidebar,
+  .watts-desktop-breadcrumb {
+    display: flex;
+  }
+
+  .watts-desktop-offset {
+    margin-left: 4rem;
+    transition: margin-left 260ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .watts-sidebar-mode-expanded .watts-desktop-offset {
+    margin-left: 16rem;
+  }
+
+  .watts-desktop-mode-menu {
+    display: block;
+  }
+
+  .watts-touch-menu,
+  .watts-touch-drawer {
+    display: none;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .watts-notification-badge-visible {
+    animation: none;
+  }
+  .watts-notification-bell-unread,
+  .watts-notification-badge-pulse,
+  .watts-notification-badge-visible.watts-notification-badge-pulse {
+    animation: none;
+  }
   .ui-fade-in-up,
   .ui-modal-in,
   .ui-overlay-in,

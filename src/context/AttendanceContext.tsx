@@ -9,6 +9,7 @@ import React, {
 import * as XLSX from "xlsx";
 import ExcelJS from "exceljs";
 import { computeExcelColumnWidth, sortAttendanceDetailRecords, toExcelCalendarDate } from "../utils/exportRows";
+import { appendComprehensiveReport } from "../utils/comprehensiveReport";
 import { useAuth } from "./AuthContext";
 import { useEmployees } from "./EmployeesContext";
 import { refreshMainServiceAttendance } from "../services/serviceService";
@@ -19,6 +20,7 @@ import {
   deleteMainSystemGeneratedAbsence,
   deleteAbsencesByMonthFromDatabase,
   deleteExemptionRecord,
+  deleteLinkedExemptionsForUpload,
   deleteExemptionsByMonthFromDatabase,
   deleteManualUndertimeRecord,
   deleteManualUndertimesByMonthFromDatabase,
@@ -29,6 +31,7 @@ import {
   restoreApprovedExemptionLate,
   permanentlyDeleteRecycleBinItem,
   restoreManualHrRecord,
+  restoreLinkedExemptionsForUpload,
   restoreUploadedFileBatch,
   saveAbsenceRecord,
   updateMainSystemGeneratedAbsence,
@@ -107,6 +110,7 @@ export interface GeneratedUndertime {
   timeIn: string;
   sourceFileId: string;
   sourceFileName: string;
+  paidRestId?: string;
   minutesUndertime?: number;
   reason?: string;
   informed?: string[];
@@ -120,6 +124,7 @@ export interface GeneratedHalfDay {
   scheduledEnd: string;
   reason: string;
   sourceFileName: string;
+  sourceTimeIn: string;
 }
 
 export interface Exemption {
@@ -208,6 +213,7 @@ interface PersistedAttendanceData {
 
 interface AttendanceState {
   loading: boolean;
+  notificationDataIdentity: string | null;
   fileName: string;
   uploadedFiles: UploadedAttendanceFile[];
   allLateRecords: LateRecord[];
@@ -215,6 +221,7 @@ interface AttendanceState {
   lateSummary: LateSummary[];
   generatedUndertimes: GeneratedUndertime[];
   exemptions: Exemption[];
+  allExemptions: Exemption[];
   absences: AbsentRecord[];
   manualUndertimes: UndertimeRecord[];
   memoAlerts: MemoAlert[];
@@ -254,7 +261,7 @@ interface AttendanceState {
     success: boolean;
     message: string;
   }>;
-  deleteUploadedFile: (fileId: string) => Promise<{ success: boolean; message: string; warning?: string }>;
+  deleteUploadedFile: (fileId: string, linkedExemptionIds?: string[]) => Promise<{ success: boolean; message: string; warning?: string }>;
   deleteExemption: (id: string) => Promise<{ success: boolean; message: string }>;
   deleteAbsence: (id: string) => Promise<{ success: boolean; message: string }>;
   updateMainSystemGeneratedAbsence: (id: string, reason: string, informed: string[]) => Promise<{ success: boolean; message: string }>;
@@ -403,7 +410,8 @@ const AttendanceContext = createContext<AttendanceState | undefined>(undefined);
 const STORAGE_KEY_PREFIX = "attendance-system-v6";
 
 export const AttendanceProvider = ({ children }: { children: ReactNode }) => {
-  const { workspace, hrScope, role, loading: authLoading } = useAuth();
+  const { user, workspace, hrScope, role, loading: authLoading } = useAuth();
+  const userId = user?.id;
   const { activeEmployees } = useEmployees();
 
   const storageKey = useMemo(() => {
@@ -426,6 +434,7 @@ export const AttendanceProvider = ({ children }: { children: ReactNode }) => {
   const [selectedMonthScope, setSelectedMonthScope] = useState<string>("all");
   const [selectedDayScope, setSelectedDayScope] = useState<string>("all");
   const [isStorageHydrated, setIsStorageHydrated] = useState(false);
+  const [notificationDataIdentity, setNotificationDataIdentity] = useState<string | null>(null);
   const [deletedAttendanceData, setDeletedAttendanceData] =
     useState<DeletedAttendanceData>(EMPTY_DELETED_ATTENDANCE);
   const [deletedAttendanceLoading, setDeletedAttendanceLoading] =
@@ -466,13 +475,14 @@ export const AttendanceProvider = ({ children }: { children: ReactNode }) => {
   };
 
   useEffect(() => {
-    if (authLoading || !workspace) return;
+    if (authLoading || !workspace || !userId) return;
 
     let isMounted = true;
 
     async function loadInitialData() {
       try {
         await applyDatabaseData(true);
+        if (isMounted) setNotificationDataIdentity(`${userId}:${workspace}`);
       } catch (error) {
         console.error("Failed to load attendance data from Supabase:", error);
       } finally {
@@ -487,7 +497,7 @@ export const AttendanceProvider = ({ children }: { children: ReactNode }) => {
     return () => {
       isMounted = false;
     };
-  }, [authLoading, workspace, storageKey]);
+  }, [authLoading, workspace, storageKey, userId]);
 
   useEffect(() => {
     if (
@@ -787,22 +797,12 @@ export const AttendanceProvider = ({ children }: { children: ReactNode }) => {
           const parsedLateRecords: LateRecord[] = [];
           const parsedGeneratedUndertime: GeneratedUndertime[] = [];
           const parsedGeneratedHalfDays: GeneratedHalfDay[] = [];
+          const parsedItcPunches: { employeeId: string; workDate: string; timeIn: string }[] = [];
 
-          const allExistingLateKeys = new Set(
-            uploadedFiles.flatMap((uploadedFile) =>
-              uploadedFile.lateRecords.map((record) =>
-                makeRecordKey(record.name, record.date, record.timeIn)
-              )
-            )
-          );
-
-          const allExistingUndertimeKeys = new Set(
-            uploadedFiles.flatMap((uploadedFile) =>
-              uploadedFile.generatedUndertimes.map((record) =>
-                makeRecordKey(record.name, record.date, record.timeIn)
-              )
-            )
-          );
+          // Deduplicate rows within this file, while retaining a new upload's
+          // own exception records and source-file provenance.
+          const newFileLateKeys = new Set<string>();
+          const newFileUndertimeKeys = new Set<string>();
 
           workbook.SheetNames.forEach((sheetName) => {
             const worksheet = workbook.Sheets[sheetName];
@@ -842,6 +842,14 @@ export const AttendanceProvider = ({ children }: { children: ReactNode }) => {
               const matchedEmployee = resolvedEmployees.length === 1 ? resolvedEmployees[0] : undefined;
               const matchedEmployeeId = matchedEmployee?.id;
 
+              if (matchedEmployeeId) {
+                parsedItcPunches.push({
+                  employeeId: matchedEmployeeId,
+                  workDate,
+                  timeIn: `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`,
+                });
+              }
+
               if (classification.kind === "half_day") {
                 parsedGeneratedHalfDays.push({
                   name: matchedEmployee?.fullName ?? name,
@@ -851,10 +859,11 @@ export const AttendanceProvider = ({ children }: { children: ReactNode }) => {
                   scheduledEnd: classification.scheduledEnd,
                   reason: "Generated from attendance upload",
                   sourceFileName: file.name,
+                  sourceTimeIn: `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`,
                 });
               } else if (classification.kind === "undertime") {
-                if (!allExistingUndertimeKeys.has(recordKey)) {
-                  allExistingUndertimeKeys.add(recordKey);
+                if (!newFileUndertimeKeys.has(recordKey)) {
+                  newFileUndertimeKeys.add(recordKey);
                   parsedGeneratedUndertime.push({
                     id: createId(),
                     employeeId: matchedEmployeeId,
@@ -867,8 +876,8 @@ export const AttendanceProvider = ({ children }: { children: ReactNode }) => {
                   });
                 }
               } else if (classification.kind === "late") {
-                if (!allExistingLateKeys.has(recordKey)) {
-                  allExistingLateKeys.add(recordKey);
+                if (!newFileLateKeys.has(recordKey)) {
+                  newFileLateKeys.add(recordKey);
                   parsedLateRecords.push({
                     id: createId(),
                     employeeId: matchedEmployeeId,
@@ -886,7 +895,7 @@ export const AttendanceProvider = ({ children }: { children: ReactNode }) => {
             }
           });
 
-          if (parsedLateRecords.length === 0 && parsedGeneratedUndertime.length === 0 && parsedGeneratedHalfDays.length === 0) {
+          if (parsedLateRecords.length === 0 && parsedGeneratedUndertime.length === 0 && parsedGeneratedHalfDays.length === 0 && parsedItcPunches.length === 0) {
             toast.warning(
               "Nothing to import",
               "No late, undertime, or half-day records were found in this file."
@@ -899,17 +908,29 @@ export const AttendanceProvider = ({ children }: { children: ReactNode }) => {
             return;
           }
 
+          // Keep the key across a failed/uncertain response, then release it
+          // after a confirmed commit so an intentional new upload gets a new key.
+          const retryStorageKey = `itc-attendance-upload:${workspace}:${file.name}:${file.size}:${file.lastModified}`;
+          let uploadRequestId: string | null = null;
+          try { uploadRequestId = window.sessionStorage.getItem(retryStorageKey); } catch { /* Storage may be unavailable. */ }
+          uploadRequestId ||= crypto.randomUUID();
+          try { window.sessionStorage.setItem(retryStorageKey, uploadRequestId); } catch { /* Keep the in-memory key for this attempt. */ }
+
           await saveUploadedAttendanceFile(
             workspace,
             file.name,
             parsedLateRecords,
             parsedGeneratedUndertime,
             parsedGeneratedHalfDays,
-            file
+            file,
+            parsedItcPunches,
+            uploadRequestId
           );
+          try { window.sessionStorage.removeItem(retryStorageKey); } catch { /* No persisted retry key. */ }
 
           const uploadedDay =
-            parsedLateRecords[0]?.date || parsedGeneratedUndertime[0]?.date || parsedGeneratedHalfDays[0]?.date || null;
+            parsedLateRecords[0]?.date || parsedGeneratedUndertime[0]?.date || parsedGeneratedHalfDays[0]?.date ||
+            (parsedItcPunches[0] ? new Date(`${parsedItcPunches[0].workDate}T12:00:00`).toLocaleDateString("en-US") : null);
 
           await applyDatabaseData(false);
           setFileName(file.name);
@@ -1010,7 +1031,11 @@ export const AttendanceProvider = ({ children }: { children: ReactNode }) => {
       return { success: true, message: "Absence saved successfully." };
     } catch (error) {
       const message = describeSupabaseError(error);
-      return { success: false, message: message.includes("An absence record already exists") ? "An absence record already exists for this employee and date." : "The absence could not be saved. Please try again." };
+      return { success: false, message: message.includes("An absence record already exists")
+        ? "An absence record already exists for this employee and date."
+        : message.includes("Cannot create Absence")
+          ? message
+          : "The absence could not be saved. Please try again." };
     }
   };
 
@@ -1134,23 +1159,32 @@ export const AttendanceProvider = ({ children }: { children: ReactNode }) => {
     };
   };
 
-  // Deleting an uploaded Excel/XLSX attendance file moves only upload-backed
-  // rows to Trash. Manual HR records — exemptions, absences, manual undertimes,
-  // and late-to-undertime conversions — are independent saved records and
-  // are NEVER touched by this action, regardless of whether their date
-  // still has uploaded-file coverage. Manual records have their own
-  // individual Delete buttons that soft-delete the chosen row.
-  const deleteUploadedFile = async (fileId: string) => {
+  // Deleting an upload moves its generated rows to Trash. The dashboard can
+  // also explicitly include exemptions linked to those Late rows in the same
+  // recoverable batch; other manual records remain independent.
+  const deleteUploadedFile = async (fileId: string, linkedExemptionIds: string[] = []) => {
     const batchId = createDeleteBatchId();
     if (!workspace) return { success: false, message: "No active attendance workspace." };
     try {
+      if (linkedExemptionIds.length > 0) {
+        await deleteLinkedExemptionsForUpload(workspace, linkedExemptionIds, batchId);
+      }
       await (hrScope === "MAIN" ? deleteMainAttendanceUpload(fileId, batchId) : deleteUploadedAttendanceFile(fileId, {
         batchId,
         reason: "uploaded_file_deleted",
       }));
     } catch (error) {
       console.error("Failed to delete uploaded file from Supabase:", error);
-      return { success: false, message: "Attendance upload could not be moved to Trash. Please refresh and try again." };
+      let cleanupWarning: string | undefined;
+      if (linkedExemptionIds.length > 0) {
+        try {
+          await restoreLinkedExemptionsForUpload(workspace, linkedExemptionIds, batchId);
+        } catch (restoreError) {
+          console.error("Could not roll back linked exemptions after upload deletion failed:", restoreError);
+          cleanupWarning = "Some linked exemptions may have moved to the Recycle Bin; review it before retrying.";
+        }
+      }
+      return { success: false, message: "Attendance upload could not be moved to Trash. Please refresh and try again.", warning: cleanupWarning };
     }
 
     // The destructive operation has committed. Reflect that immediately and
@@ -1165,7 +1199,9 @@ export const AttendanceProvider = ({ children }: { children: ReactNode }) => {
     );
     return {
       success: true,
-      message: "Attendance upload moved to Recycle Bin.",
+      message: linkedExemptionIds.length > 0
+        ? "Attendance upload and linked exemptions moved to Recycle Bin as one batch."
+        : "Attendance upload moved to Recycle Bin.",
       warning: refreshFailed
         ? "Attendance upload was moved to Recycle Bin, but some views could not be refreshed. Please refresh the page."
         : undefined,
@@ -1949,6 +1985,7 @@ const getTeam = (name: string) => {
         item.undertimeHours,
       ]);
 
+    if (!workspace) throw new Error("Attendance workspace is unavailable.");
     const lateSheet = workbook.addWorksheet("Late Summary");
     const absenceSheet = workbook.addWorksheet("Absence & Undertime");
 
@@ -2016,7 +2053,7 @@ const getTeam = (name: string) => {
       lateSheet,
       Math.max(summaryEnd, lateEnd) + 2,
       1,
-      4,
+      3,
       "EXEMPTIONS BY HR",
       ["Employee", "Date", "Reason"],
       [
@@ -2129,6 +2166,12 @@ const getTeam = (name: string) => {
     applyContentAwareColumnWidths(lateSheet);
     applyContentAwareColumnWidths(absenceSheet);
 
+    // Keep the established report sheets first; supplementary sheets follow them.
+    await appendComprehensiveReport(workbook, {
+      workspace, exemptions,
+      month: selectedMonthScope, day: selectedDayScope, scopeLabel: reportScope,
+    });
+
     workbook.creator = "WATTS APP HR Attendance System";
     workbook.created = new Date();
     workbook.modified = new Date();
@@ -2180,6 +2223,7 @@ const getTeam = (name: string) => {
     <AttendanceContext.Provider
       value={{
         loading: authLoading || !isStorageHydrated,
+        notificationDataIdentity,
         fileName,
         uploadedFiles,
         allLateRecords,
@@ -2187,6 +2231,7 @@ const getTeam = (name: string) => {
         lateSummary,
         generatedUndertimes,
         exemptions,
+        allExemptions: exemptionsState,
         absences,
         manualUndertimes,
         memoAlerts,

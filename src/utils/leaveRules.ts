@@ -100,7 +100,7 @@ export function formatLeaveTime(time: string) {
   return `${String(displayHour).padStart(2, "0")}:${match[2]} ${period}`;
 }
 
-export function formatLeaveStatus(status: "pending" | "approved" | "rejected") {
+export function formatLeaveStatus(status: "pending" | "approved" | "rejected" | "cancelled") {
   return status.charAt(0).toUpperCase() + status.slice(1);
 }
 
@@ -182,6 +182,33 @@ export function requestableLeaveBalanceUnitsForRecords(
   const usedUnits = annual.filter((item) => item.status === "approved" || item.status === "pending")
     .reduce((sum, item) => sum + leaveDurationToNormalizedUnits(item.leaveDate, item.startTime && item.endTime ? canonicalLeaveDurationMinutes(item.leaveDate, item.startTime, item.endTime, item.durationMinutes) : item.durationMinutes), 0);
   return Math.max(0, ANNUAL_LEAVE_ENTITLEMENT_UNITS + adjustmentMinutes * LEAVE_NORMALIZED_UNITS_PER_MINUTE - usedUnits);
+}
+
+export function leaveBucketTotals(
+  records: Array<{ leaveDate: string; startTime: string; endTime: string; status: "pending" | "approved" | "rejected" | "cancelled"; durationMinutes: number; leaveType: "SIL" | "VL" }>,
+  year: number,
+  leaveType: "SIL" | "VL",
+  adjustmentMinutes: number,
+  vlEntitlementUnits: number | null,
+) {
+  const relevant = records.filter((item) => item.leaveType === leaveType && Number(item.leaveDate.slice(0, 4)) === year);
+  const approvedUnits = relevant.filter((item) => item.status === "approved")
+    .reduce((sum, item) => sum + leaveDurationToNormalizedUnits(item.leaveDate,
+      canonicalLeaveDurationMinutes(item.leaveDate, item.startTime, item.endTime, item.durationMinutes)), 0);
+  const pendingUnits = relevant.filter((item) => item.status === "pending")
+    .reduce((sum, item) => sum + leaveDurationToNormalizedUnits(item.leaveDate,
+      canonicalLeaveDurationMinutes(item.leaveDate, item.startTime, item.endTime, item.durationMinutes)), 0);
+  const entitled = leaveType === "SIL" || vlEntitlementUnits !== null;
+  const capacityUnits = leaveType === "SIL"
+    ? ANNUAL_LEAVE_ENTITLEMENT_UNITS + adjustmentMinutes * LEAVE_NORMALIZED_UNITS_PER_MINUTE
+    : vlEntitlementUnits ?? 0;
+  return {
+    entitled,
+    approvedUnits,
+    pendingUnits,
+    remainingUnits: Math.max(0, capacityUnits - approvedUnits),
+    availableUnits: Math.max(0, capacityUnits - approvedUnits - pendingUnits),
+  };
 }
 
 export function countRejectedLeaveRequests(

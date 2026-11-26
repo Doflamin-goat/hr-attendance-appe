@@ -18,6 +18,8 @@ import type { ExemptionPicture } from "../context/AttendanceContext";
 import { ExemptionPictureGallery } from "../components/exemptions/ExemptionPictureGallery";
 import { describeSubmitExemptionError, filterExemptionHistory, formatOptionalReportedTime, matchingLinkedLateRecords } from "../utils/exemptionForms";
 import { informedPeopleForScope } from "../utils/informedPeople";
+import { formatTime12Hour } from "../utils/attendanceForms";
+import { ServiceModal } from "../components/ServiceModal";
 import { InformedPersonChips } from "../components/attendance/InformedPersonChips";
 import {
   PageHeader,
@@ -41,17 +43,6 @@ function getSafeDate(dateValue: string) {
   return Number.isNaN(parsed.getTime())
     ? new Date(`${dateValue}T00:00:00`)
     : parsed;
-}
-
-function getMonthKey(dateValue: string) {
-  const date = getSafeDate(dateValue);
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
-}
-
-function formatMonthLabel(monthKey: string) {
-  const [year, month] = monthKey.split("-");
-  const date = new Date(Number(year), Number(month) - 1, 1);
-  return date.toLocaleDateString("en-US", { month: "long", year: "numeric" });
 }
 
 type RestoreTarget = { id: string; name: string; date: string } | null;
@@ -147,7 +138,6 @@ export function Exemptions() {
     loading,
     exemptions,
     refreshAttendanceData,
-    deleteExemptionsByMonth,
     restoreExemptionLate,
     deleteExemption,
   } = useAttendance();
@@ -192,26 +182,25 @@ export function Exemptions() {
     type: "success" | "error";
     message: string;
   } | null>(null);
-  const [confirmDeleteMonth, setConfirmDeleteMonth] = useState(false);
   const [restoreTarget, setRestoreTarget] = useState<RestoreTarget>(null);
   const [deleteTarget, setDeleteTarget] = useState<DeleteTarget>(null);
   const [historySearch, setHistorySearch] = useState("");
   const [historyEmployeeId, setHistoryEmployeeId] = useState("");
   const [historyYear, setHistoryYear] = useState("all");
   const [historyMonth, setHistoryMonth] = useState("all");
-  const [historyStatus, setHistoryStatus] = useState<"all" | "pending" | "approved" | "declined">("all");
-  const [historySort, setHistorySort] = useState<"newest" | "oldest">("newest");
-  const [dateRule, setDateRule] = useState({ date: "", reason: "", note: "" });
+  const [resultsStatus, setResultsStatus] = useState<"all" | "approved" | "declined" | "pending" | null>(null);
+  const [dateRule, setDateRule] = useState({ date: "", startTime: "", endTime: "", reason: "" });
   const [dateRules, setDateRules] = useState<DateExemptionRule[]>([]);
+  const [dateRuleModalOpen, setDateRuleModalOpen] = useState(false);
+  const [dateRuleSaving, setDateRuleSaving] = useState(false);
+  const [dateRuleError, setDateRuleError] = useState("");
+  const closeDateRuleModal = () => {
+    if (dateRuleSaving) return;
+    setDateRuleModalOpen(false);
+    setDateRule({ date: "", startTime: "", endTime: "", reason: "" });
+    setDateRuleError("");
+  };
 
-  const monthOptions = useMemo(() => {
-    const uniqueMonths = Array.from(
-      new Set(exemptions.map((record) => getMonthKey(record.date)))
-    );
-    return uniqueMonths.sort((a, b) => b.localeCompare(a));
-  }, [exemptions]);
-
-  const [selectedMonth, setSelectedMonth] = useState<string>("all");
   const historyYears = useMemo(() => [...new Set(exemptions.map((record) => String(getSafeDate(record.date).getFullYear())))].sort((a, b) => b.localeCompare(a)), [exemptions]);
 
   const filteredExemptions = useMemo(() => filterExemptionHistory(exemptions, {
@@ -219,15 +208,16 @@ export function Exemptions() {
     employeeId: hrScope === "ITC" ? historyEmployeeId : undefined,
     year: historyYear,
     month: historyMonth,
-    status: historyStatus,
-    sort: historySort,
-  }), [exemptions, hrScope, historyEmployeeId, historySearch, historyYear, historyMonth, historyStatus, historySort]);
+    status: "all",
+    sort: "newest",
+  }), [exemptions, hrScope, historyEmployeeId, historySearch, historyYear, historyMonth]);
   const exemptionSummary = useMemo(() => ({
     total: filteredExemptions.length,
     approved: filteredExemptions.filter((record) => record.approvalStatus === "approved").length,
     declined: filteredExemptions.filter((record) => record.approvalStatus === "declined").length,
     pending: filteredExemptions.filter((record) => !record.approvalStatus || record.approvalStatus === "pending").length,
   }), [filteredExemptions]);
+  const resultExemptions = resultsStatus === "all" ? filteredExemptions : filteredExemptions.filter((record) => resultsStatus === "pending" ? !record.approvalStatus || record.approvalStatus === "pending" : record.approvalStatus === resultsStatus);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -251,23 +241,12 @@ export function Exemptions() {
       await refreshAttendanceData();
       await refreshWorkflowData();
       setFeedback({ type: "success", message: "Exemption submitted as Pending. The linked late remains counted until approval." });
-      setSelectedMonth(getMonthKey(formData.date));
       setFormData({ employeeId: "", employeeName: "", reason: "", date: "", informed: [] });
       setPictureFiles([]);
       setLateRecordId("");
     } catch (error) {
       setFeedback({ type: "error", message: describeSubmitExemptionError(error) });
     }
-  };
-
-  const handleDeleteMonth = async () => {
-    const result = await deleteExemptionsByMonth(selectedMonth);
-    setFeedback({
-      type: result.success ? "success" : "error",
-      message: result.success ? `All exemption records for ${formatMonthLabel(selectedMonth)} were moved to Trash. Their late records are back in Late Records.` : result.message,
-    });
-    if (result.success) setSelectedMonth("all");
-    setConfirmDeleteMonth(false);
   };
 
   const handleRestoreConfirm = async () => {
@@ -296,15 +275,61 @@ export function Exemptions() {
       />
 
       {!readOnly && <Card className="mx-auto w-full max-w-6xl">
-        <SectionHeader icon={<CalendarDays className="w-5 h-5" />} iconTone="brand" title="Date-based exemption rule" description="Late records on this date will be submitted as Pending exemptions in this workspace." />
-        <div className="mt-4 grid gap-3 md:grid-cols-[180px_minmax(0,1fr)_minmax(0,1fr)_auto] md:items-end">
-          <Input label="Date" type="date" value={dateRule.date} onChange={(e) => setDateRule({ ...dateRule, date: e.target.value })} />
-          <Input label="Reason" value={dateRule.reason} onChange={(e) => setDateRule({ ...dateRule, reason: e.target.value })} />
-          <Input label="Note (optional)" value={dateRule.note} onChange={(e) => setDateRule({ ...dateRule, note: e.target.value })} />
-          <Button disabled={!dateRule.date || !dateRule.reason.trim()} onClick={async () => { try { await createDateExemptionRule(dateRule); setDateRule({ date: "", reason: "", note: "" }); if (workspace) setDateRules(await listDateExemptionRules(workspace)); await refreshWorkflowData(); setFeedback({ type: "success", message: "Date exemption rule created." }); } catch { setFeedback({ type: "error", message: "Date exemption rule could not be created." }); } }}>Create Rule</Button>
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <SectionHeader icon={<CalendarDays className="w-5 h-5" />} iconTone="brand" title="Date-based Exemption Rules" description="Create temporary Late exemption windows for exceptional conditions." />
+          <Button size="sm" leftIcon={<Plus className="h-3.5 w-3.5" />} onClick={() => { setDateRuleError(""); setDateRuleModalOpen(true); }}>New Exemption Rule</Button>
         </div>
-        {dateRules.filter((rule) => rule.isActive).map((rule) => <div key={rule.id} className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 px-3 py-2 text-sm"><span><strong>{new Date(`${rule.exemptionDate}T00:00:00`).toLocaleDateString("en-US")}</strong> — {rule.reason}</span><Button variant="secondary" size="sm" onClick={async () => { await disableDateExemptionRule(rule.id); if (workspace) setDateRules(await listDateExemptionRules(workspace)); }}>Disable</Button></div>)}
+        <div className="mt-5 space-y-2">
+          {dateRules.length === 0 && <p className="rounded-lg border border-dashed border-slate-300 px-3 py-3 text-center text-sm text-slate-500">No date-based exemption rules.</p>}
+          {dateRules.map((rule) => <div key={rule.id} className="grid gap-3 rounded-lg border border-slate-200 px-4 py-3 text-sm sm:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)_auto] sm:items-center">
+            <div className="min-w-0">
+              <strong className="block text-slate-800">{new Date(`${rule.exemptionDate}T00:00:00`).toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" })}</strong>
+              <span className="text-slate-500">{rule.startTime && rule.endTime ? `${formatTime12Hour(rule.startTime)} – ${formatTime12Hour(rule.endTime)}` : "Legacy date-only rule · No automatic matches"}</span>
+            </div>
+            <div className="min-w-0 break-words"><span className="font-medium text-slate-800">{rule.reason}</span></div>
+            <div className="flex items-center gap-2 sm:justify-end">
+              <Badge tone={rule.isActive && rule.startTime && rule.endTime ? "success" : "neutral"}>{rule.isActive ? rule.startTime && rule.endTime ? "Active" : "Needs time window" : "Disabled"}</Badge>
+              {rule.isActive && <Button variant="secondary" size="sm" onClick={async () => { try { await disableDateExemptionRule(rule.id); if (workspace) setDateRules(await listDateExemptionRules(workspace)); } catch (error) { setFeedback({ type: "error", message: error instanceof Error ? error.message : "Could not disable rule." }); } }}>Disable</Button>}
+            </div>
+          </div>)}
+        </div>
       </Card>}
+
+      {!readOnly && dateRuleModalOpen && <ServiceModal compact title="New Date-based Exemption Rule" onClose={closeDateRuleModal}>
+        <div className="space-y-4">
+          {dateRuleError && <AlertMessage tone="error" message={dateRuleError} />}
+          <div className="grid gap-3 sm:grid-cols-3">
+            <Input label="Date" type="date" required value={dateRule.date} onChange={(e) => setDateRule({ ...dateRule, date: e.target.value })} />
+            <Input label="Start Time" type="time" required value={dateRule.startTime} onChange={(e) => setDateRule({ ...dateRule, startTime: e.target.value })} />
+            <Input label="End Time" type="time" required value={dateRule.endTime} onChange={(e) => setDateRule({ ...dateRule, endTime: e.target.value })} />
+          </div>
+          <Input label="Reason" required value={dateRule.reason} onChange={(e) => setDateRule({ ...dateRule, reason: e.target.value })} />
+          {dateRule.startTime && dateRule.endTime && dateRule.endTime <= dateRule.startTime && <p className="text-sm text-danger-700">End Time must be later than Start Time.</p>}
+          <div className="flex justify-end gap-2 border-t border-slate-200 pt-4">
+            <Button variant="secondary" disabled={dateRuleSaving} onClick={closeDateRuleModal}>Cancel</Button>
+            <Button disabled={!dateRule.date || !dateRule.startTime || !dateRule.endTime || dateRule.endTime <= dateRule.startTime || !dateRule.reason.trim()} loading={dateRuleSaving} onClick={async () => {
+              setDateRuleSaving(true);
+              setDateRuleError("");
+              try {
+                await createDateExemptionRule(dateRule);
+                setDateRuleModalOpen(false);
+                setDateRule({ date: "", startTime: "", endTime: "", reason: "" });
+                setFeedback({ type: "success", message: "Date exemption rule created. Matching Lates are Pending Admin review." });
+                try {
+                  if (workspace) setDateRules(await listDateExemptionRules(workspace));
+                  await refreshWorkflowData();
+                } catch {
+                  setFeedback({ type: "error", message: "Rule created, but the page could not refresh. Reload to see the updated list." });
+                }
+              } catch (error) {
+                setDateRuleError(error instanceof Error ? error.message : "Date exemption rule could not be created.");
+              } finally {
+                setDateRuleSaving(false);
+              }
+            }}>Create Rule</Button>
+          </div>
+        </div>
+      </ServiceModal>}
 
       <div className={`mx-auto grid w-full max-w-6xl grid-cols-1 gap-6 ${readOnly ? "lg:grid-cols-1" : "lg:grid-cols-3"}`}>
         {!readOnly && <div className="lg:col-span-1">
@@ -341,7 +366,7 @@ export function Exemptions() {
               {formData.employeeName && formData.date && matchingLates.length === 0 && <p className="-mt-2 text-xs text-slate-500">No active, unlinked uploaded late record matches this employee and date.</p>}
 
               <fieldset>
-              <div className="space-y-2"><SearchableCombobox label="Add informed person (optional)" placeholder="Search or add a name" options={informedOptions.filter((person) => !formData.informed.includes(person)).map((person) => ({ id: person, label: person }))} onSelect={(person) => setFormData({ ...formData, informed: [...formData.informed, person.label] })} onCreateCustom={(person) => setFormData({ ...formData, informed: [...formData.informed, person] })} /><InformedPersonChips people={formData.informed} onRemove={(person) => setFormData({ ...formData, informed: formData.informed.filter((value) => value !== person) })} /></div>
+              <div className="space-y-2"><SearchableCombobox label="Add informed person (Optional)" placeholder="Search or add a name" options={informedOptions.filter((person) => !formData.informed.includes(person)).map((person) => ({ id: person, label: person }))} onSelect={(person) => setFormData({ ...formData, informed: [...formData.informed, person.label] })} onCreateCustom={(person) => setFormData({ ...formData, informed: [...formData.informed, person] })} /><InformedPersonChips people={formData.informed} onRemove={(person) => setFormData({ ...formData, informed: formData.informed.filter((value) => value !== person) })} /></div>
               </fieldset>
 
               <Textarea
@@ -373,35 +398,26 @@ export function Exemptions() {
         <div className={`${readOnly ? "lg:col-span-1" : "lg:col-span-2"} space-y-4`}>
           <>
             <Card>
-              <SectionHeader icon={<CalendarDays className="w-5 h-5" />} iconTone="neutral" title="Search & Filters" description="Review exemption history by employee, date, status, and order." />
+              <SectionHeader icon={<CalendarDays className="w-5 h-5" />} iconTone="neutral" title="Search & Filters" description="Review exemption history by employee and date. Newest records appear first." />
               <div className="mt-4 space-y-3">
                 {hrScope === "ITC" ? <EmployeeFilterCombobox employees={activeEmployees} selectedEmployeeId={historyEmployeeId} onChange={setHistoryEmployeeId} /> : <Input label="Search Employee" type="search" placeholder="Search employee" value={historySearch} onChange={(event) => setHistorySearch(event.target.value)} />}
-                <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                <div className="grid gap-3 sm:grid-cols-2">
                   <Select label="Year" value={historyYear} onChange={(event) => setHistoryYear(event.target.value)}><option value="all">All Years</option>{historyYears.map((item) => <option key={item}>{item}</option>)}</Select>
                   <Select label="Month" value={historyMonth} onChange={(event) => setHistoryMonth(event.target.value)}><option value="all">All Months</option>{Array.from({ length: 12 }, (_, index) => { const value = String(index + 1).padStart(2, "0"); return <option key={value} value={value}>{new Date(2000, index, 1).toLocaleDateString("en-US", { month: "long" })}</option>; })}</Select>
-                  <Select label="Status" value={historyStatus} onChange={(event) => setHistoryStatus(event.target.value as typeof historyStatus)}><option value="all">All Statuses</option><option value="pending">Pending</option><option value="approved">Approved</option><option value="declined">Declined</option></Select>
-                  <Select label="Sort By" value={historySort} onChange={(event) => setHistorySort(event.target.value as typeof historySort)}><option value="newest">Newest First</option><option value="oldest">Oldest First</option></Select>
                 </div>
-                {!readOnly && <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
-                  <Select label="Delete Month" value={selectedMonth} onChange={(event) => setSelectedMonth(event.target.value)} className="sm:w-52">
-                    <option value="all">Select month</option>
-                    {monthOptions.map((month) => <option key={month} value={month}>{formatMonthLabel(month)}</option>)}
-                  </Select>
-                  {selectedMonth !== "all" && <Button variant="danger" leftIcon={<Trash2 className="w-4 h-4" />} onClick={() => setConfirmDeleteMonth(true)}>Delete {formatMonthLabel(selectedMonth)}</Button>}
-                </div>}
               </div>
             </Card>
             <Card>
               <SectionHeader title="Exemption Summary" description={historySearch.trim() ? `Counts for employees matching “${historySearch.trim()}”.` : "Counts for the currently filtered record set."} />
-              <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">{[["Total Requests", exemptionSummary.total], ["Approved", exemptionSummary.approved], ["Declined", exemptionSummary.declined], ["Pending", exemptionSummary.pending]].map(([label, value]) => <div key={String(label)} className="rounded-lg border border-slate-200 bg-slate-50 p-3"><p className="text-xs text-slate-500">{label}</p><p className="mt-1 text-xl font-semibold text-slate-900">{value}</p></div>)}</div>
+              <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">{([["Total Requests", exemptionSummary.total, "all"], ["Approved", exemptionSummary.approved, "approved"], ["Declined", exemptionSummary.declined, "declined"], ["Pending", exemptionSummary.pending, "pending"]] as const).map(([label, value, status]) => <button type="button" key={label} onClick={() => setResultsStatus(status)} className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-left transition hover:border-brand-300 hover:bg-brand-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 dark:hover:bg-slate-800"><p className="text-xs text-slate-500">{label}</p><p className="mt-1 text-xl font-semibold text-slate-900">{value}</p></button>)}</div>
             </Card>
-          <div className="px-1"><SectionHeader title="Saved Exemption Records" description={`${filteredExemptions.length} record${filteredExemptions.length === 1 ? "" : "s"} match the current filters.`} /></div>
+          {resultsStatus && <ServiceModal compact compactContent title={`${resultsStatus === "all" ? "All" : resultsStatus === "pending" ? "Pending" : resultsStatus === "approved" ? "Approved" : "Declined"} Exemptions`} subtitle={`${resultExemptions.length} matching record${resultExemptions.length === 1 ? "" : "s"}`} onClose={() => setResultsStatus(null)} suspendEscape={Boolean(deleteTarget || restoreTarget || editTarget)}>
 
           {loading ? (
             <Card padded={false}>
               <SkeletonTable rows={4} columns={4} />
             </Card>
-          ) : filteredExemptions.length === 0 ? (
+          ) : resultExemptions.length === 0 ? (
             <Card>
               <EmptyState
                 icon={<ShieldCheck className="w-6 h-6" />}
@@ -419,13 +435,13 @@ export function Exemptions() {
               <p className="text-sm text-slate-500 px-1">
                 Showing{" "}
                 <span className="font-semibold text-slate-900">
-                  {filteredExemptions.length}
+                  {resultExemptions.length}
                 </span>{" "}
                 record(s)
               </p>
 
               <ul className="space-y-2">
-                {filteredExemptions.map((record) => {
+                {resultExemptions.map((record) => {
                   const recordDate = getSafeDate(record.date);
                   const reportedTime = formatOptionalReportedTime(record.time);
                   const informedPeople = Array.isArray(record.informed)
@@ -505,19 +521,10 @@ export function Exemptions() {
               </ul>
             </>
           )}
+          </ServiceModal>}
           </>
         </div>
       </div>
-
-      <ConfirmModal
-        open={confirmDeleteMonth}
-        tone="danger"
-        title={`Move exemptions for ${formatMonthLabel(selectedMonth)} to Trash?`}
-        description="The exemption rows for this month will be moved to Trash, and their underlying late records will reappear in Late Records. You can restore the exemptions later from the Recycle Bin."
-        confirmLabel="Move to Trash"
-        onConfirm={handleDeleteMonth}
-        onCancel={() => setConfirmDeleteMonth(false)}
-      />
 
       <ConfirmModal
         open={!!restoreTarget}

@@ -15,6 +15,7 @@ import {
 import { useAttendance } from "../context/AttendanceContext";
 import { useAuth } from "../context/AuthContext";
 import { listDeletedServiceEvents, permanentlyDeleteServiceEvent, restoreServiceEvent, type ServiceEvent } from "../services/serviceService";
+import { displayOptionalValue } from "../utils/displayValues";
 import {
   PageHeader,
   Card,
@@ -71,7 +72,7 @@ function ManualTypeIcon({ type }: { type: DeletedManualHrType }) {
 }
 
 function formatDeletedAt(value: string | null) {
-  if (!value) return "—";
+  if (!value) return "";
   try {
     return new Date(value).toLocaleString("en-US", {
       year: "numeric",
@@ -99,16 +100,16 @@ const REASON_LABELS: Record<string, string> = {
 };
 
 function readableReason(reason: string | null): string {
-  if (!reason) return "—";
+  if (!reason) return "";
   return REASON_LABELS[reason] ?? reason.replace(/_/g, " ");
 }
 
 function ReasonCell({ row }: { row: DeletedUploadedFileRow }) {
   return (
     <div className="flex items-center gap-1.5 flex-wrap">
-      <span className="inline-flex items-center rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-600">
+      {readableReason(row.deletedReason) && <span className="inline-flex items-center rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-600">
         {readableReason(row.deletedReason)}
-      </span>
+      </span>}
       {row.deletedBatchId && (
         <span
           title={`Batch id: ${row.deletedBatchId}`}
@@ -226,7 +227,7 @@ export function RecycleBin() {
         headerClassName: isWaisMainHr ? "w-[156px]" : "w-48",
         render: (row) => (
           <span className={`font-medium text-slate-900 block ${isWaisMainHr ? "break-words leading-5" : "truncate"}`}>
-            {row.name || "—"}
+            {displayOptionalValue(row.name)}
           </span>
         ),
       },
@@ -237,7 +238,7 @@ export function RecycleBin() {
         headerClassName: isWaisMainHr ? "w-[96px]" : "w-32",
         render: (row) => (
           <span className="text-xs text-slate-600 tabular-nums">
-            {row.date || "—"}
+            {displayOptionalValue(row.date)}
           </span>
         ),
       },
@@ -246,14 +247,14 @@ export function RecycleBin() {
         header: "Period / Source",
         className: `${isWaisMainHr ? "w-[230px] align-middle" : "w-[340px]"} whitespace-pre-line break-words`,
         headerClassName: isWaisMainHr ? "w-[230px]" : "w-[340px]",
-        render: (row) => <span className="block whitespace-pre-line break-words text-xs leading-5 text-slate-600">{row.details || "—"}</span>,
+        render: (row) => <span className="block whitespace-pre-line break-words text-xs leading-5 text-slate-600">{displayOptionalValue(row.details)}</span>,
       },
       ...(!hideDeletedBy ? [{
         key: "deletedBy",
         header: "Deleted By",
         className: "w-36",
         headerClassName: "w-36",
-        render: (row: DeletedManualHrRow) => <span className="break-all text-xs text-slate-600">{row.deletedBy || "—"}</span>,
+        render: (row: DeletedManualHrRow) => <span className="break-all text-xs text-slate-600">{displayOptionalValue(row.deletedBy)}</span>,
       } satisfies Column<DeletedManualHrRow>] : []),
       {
         key: "deletedAt",
@@ -328,7 +329,7 @@ export function RecycleBin() {
         header: "Records",
         render: (row) => (
           <span className="text-xs text-slate-600 tabular-nums">
-            {row.lateCount} late / {row.undertimeCount} undertime
+            {row.lateCount} late / {row.undertimeCount} undertime{row.exemptionCount > 0 ? ` / ${row.exemptionCount} linked exemption${row.exemptionCount === 1 ? "" : "s"}` : ""}
           </span>
         ),
       },
@@ -432,7 +433,7 @@ export function RecycleBin() {
             icon={<FileSpreadsheet className="w-5 h-5" />}
             iconTone="brand"
             title="Deleted Uploaded Files"
-            description="Restoring an uploaded file brings back the file and the late / undertime records generated from it. Manual HR records are never affected."
+            description="Restoring an uploaded file brings back its generated Late / Undertime records and any linked exemptions moved with it. Other manual HR records stay separate."
           />
           <Badge tone="neutral">
             {uploadedFilesCount} file{uploadedFilesCount === 1 ? "" : "s"}
@@ -517,9 +518,10 @@ export function RecycleBin() {
             <>
               This will restore{" "}
               <span className="font-semibold">{pending.file.fileName}</span> and
-              the late / undertime records generated from it. Manual HR records
-              (exemptions, absences, manual undertime) are not affected by this
-              restore.
+              the late / undertime records generated from it.
+              {pending.file.exemptionCount > 0
+                ? ` It also restores ${pending.file.exemptionCount} linked exemption record${pending.file.exemptionCount === 1 ? "" : "s"} moved with the upload.`
+                : " Manual HR records (exemptions, absences, and manual undertime) are not affected."}
             </>
           ) : null
         }

@@ -5,13 +5,14 @@ import { useEmployees } from "../context/EmployeesContext";
 import { useAuth } from "../context/AuthContext";
 import { normalizeEmployeeName } from "../services/employeeService";
 import { sortUploadedAttendanceFiles } from "../utils/attendanceForms";
+import { ServiceModal } from "../components/ServiceModal";
+import { EmployeeAvatar } from "../components/employees/EmployeeAvatar";
 import DragDropUpload, {
   type DragDropUploadHandle,
 } from "../components/layout/DragDropUpload";
 import {
   AlertTriangle,
   ArrowRight,
-  BarChart3,
   Bell,
   CalendarRange,
   CheckCircle,
@@ -20,10 +21,8 @@ import {
   Download,
   FileSpreadsheet,
   FolderOpen,
-  Hourglass,
   ShieldAlert,
   ShieldCheck,
-  Timer,
   Trash2,
   UploadCloud,
   UserPlus,
@@ -32,16 +31,6 @@ import {
   UserX,
   X,
 } from "lucide-react";
-import {
-  Bar,
-  BarChart,
-  CartesianGrid,
-  Cell,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from "recharts";
 import {
   Badge,
   Button,
@@ -77,7 +66,7 @@ function formatDayLabel(dayValue: string) {
 
 type ConfirmState =
   | { kind: "clear-all" }
-  | { kind: "delete-file"; fileId: string; fileName: string }
+  | { kind: "delete-file"; fileId: string; fileName: string; linkedExemptionIds: string[] }
   | null;
 
 type UploadedFileRow = {
@@ -105,9 +94,8 @@ export function Dashboard() {
     uploadedFiles,
     lateRecords,
     lateSummary,
-    generatedUndertimes,
     absences,
-    manualUndertimes,
+    allExemptions,
     memoAlerts,
     unreadMemoCount,
     deleteUploadedFile,
@@ -121,7 +109,7 @@ export function Dashboard() {
     exportFilteredWorkbook,
   } = useAttendance();
 
-  const { activeEmployeeCount, employees, loading: employeesLoading } =
+  const { activeEmployees, activeEmployeeCount, employees, loading: employeesLoading } =
     useEmployees();
 
   const navigate = useNavigate();
@@ -131,21 +119,12 @@ export function Dashboard() {
     attendanceLoading || (employeesLoading && employees.length === 0);
 
   const [confirmState, setConfirmState] = useState<ConfirmState>(null);
+  const [trashLinkedExemptions, setTrashLinkedExemptions] = useState(false);
   const [showRepeatedLatesModal, setShowRepeatedLatesModal] = useState(false);
   const [showPendingMemoModal, setShowPendingMemoModal] = useState(false);
+  const [metricView, setMetricView] = useState<"employees" | "lates" | "absences" | null>(null);
+  const interactiveAdminMetrics = role === "Admin" && hrScope === "ITC";
 
-  const topLates = useMemo(() => lateSummary.slice(0, 5), [lateSummary]);
-
-  const totalLateMinutes = useMemo(
-    () =>
-      lateSummary.reduce(
-        (sum, entry) => sum + (entry.totalMinutesLate || 0),
-        0
-      ),
-    [lateSummary]
-  );
-
-  const totalUndertime = generatedUndertimes.length + manualUndertimes.length;
   const mainDayRecords = useMemo(() => selectedDayScope === "all" ? [] : mainDailyAttendance.filter((record) => record.workDate === selectedDayScope), [mainDailyAttendance, selectedDayScope]);
   const mainMonthRecords = useMemo(() => selectedMonthScope === "all" ? mainDailyAttendance : mainDailyAttendance.filter((record) => record.workDate.startsWith(selectedMonthScope)), [mainDailyAttendance, selectedMonthScope]);
 
@@ -244,7 +223,7 @@ export function Dashboard() {
         }),
         lates: file.lateRecords.length,
         undertime: file.generatedUndertimes.length,
-        attendanceRange: dates.length === 0 ? "—" : dates.length === 1 ? dates[0] : `${dates[0]} – ${dates[dates.length - 1]}`,
+        attendanceRange: dates.length === 0 ? "" : dates.length === 1 ? dates[0] : `${dates[0]} – ${dates[dates.length - 1]}`,
         matched: daily.filter((record) => record.employeeId).length,
         unmatched: daily.filter((record) => !record.employeeId).length,
         generated: daily.length + file.lateRecords.length + file.generatedUndertimes.length,
@@ -292,12 +271,16 @@ export function Dashboard() {
     }
 
     if (confirmState.kind === "delete-file") {
-      const result = await deleteUploadedFile(confirmState.fileId);
+      const linkedExemptionIds = trashLinkedExemptions ? confirmState.linkedExemptionIds : [];
+      const result = await deleteUploadedFile(confirmState.fileId, linkedExemptionIds);
       if (result.success) {
-        toast.success("Attendance upload moved to Recycle Bin.");
+        toast.success(result.message);
         if (result.warning) toast.warning("Refresh incomplete", result.warning);
       }
-      else toast.error("Delete failed", result.message);
+      else {
+        toast.error("Delete failed", result.message);
+        if (result.warning) toast.warning("Review Recycle Bin", result.warning);
+      }
     }
 
     setConfirmState(null);
@@ -354,7 +337,7 @@ export function Dashboard() {
           absences.length === 1 ? "" : "s"
         } logged`,
         description: "Recorded absences in the current scope.",
-        cta: { label: "View absences", onClick: () => navigate(isHr ? "/absences" : "/absence-records") },
+        cta: { label: "View absences", onClick: () => setMetricView("absences") },
       });
     }
 
@@ -380,7 +363,6 @@ export function Dashboard() {
     repeatedLateOffenders.length,
     unreadMemoCount,
     unregisteredEmployeeNames.length,
-    isHr,
   ]);
 
   const attentionToneClasses: Record<
@@ -515,13 +497,19 @@ export function Dashboard() {
           variant="danger"
           size="sm"
           leftIcon={<Trash2 className="h-3.5 w-3.5" />}
-          onClick={() =>
+          onClick={() => {
+            const sourceLateIds = new Set(uploadedFiles.find((file) => file.id === row.id)?.lateRecords.map((record) => record.id) ?? []);
+            const linkedExemptionIds = allExemptions
+              .filter((record) => record.lateRecordId && sourceLateIds.has(record.lateRecordId))
+              .map((record) => record.id);
+            setTrashLinkedExemptions(false);
             setConfirmState({
               kind: "delete-file",
               fileId: row.id,
               fileName: row.fileName,
-            })
-          }
+              linkedExemptionIds,
+            });
+          }}
         >
           Delete
         </Button>
@@ -570,13 +558,6 @@ export function Dashboard() {
         endMeta={scopeChip}
         actions={
           <>
-            {isHr && <Button
-              variant="secondary"
-              leftIcon={<UploadCloud className="h-4 w-4" />}
-              onClick={() => uploadRef.current?.open()}
-            >
-              Upload Attendance
-            </Button>}
             {(isHr || role === "Admin") && <Button
               variant="primary"
               leftIcon={<Download className="h-4 w-4" />}
@@ -609,14 +590,14 @@ export function Dashboard() {
           <div className="min-w-0 overflow-x-auto rounded-xl border border-slate-200 bg-white md:overflow-x-visible">
             <table className="w-full table-fixed text-sm">
               <thead className="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500"><tr><th className="px-4 py-3">Employee</th><th className="px-4 py-3">Date</th><th className="px-4 py-3">First In</th><th className="px-4 py-3">Last Out</th><th className="px-4 py-3">Check-Out Source</th><th className="px-4 py-3">Status</th></tr></thead>
-              <tbody className="divide-y divide-slate-100">{mainDayRecords.map((record) => <tr key={record.id ?? `${record.rawName}-${record.workDate}`}><td className="px-4 py-3 font-medium text-slate-900">{record.employeeName}</td><td className="px-4 py-3 text-slate-600">{new Date(`${record.workDate}T00:00:00`).toLocaleDateString("en-US")}</td><td className="px-4 py-3 text-slate-600">{record.firstIn ? new Date(`${record.workDate}T${record.firstIn}`).toLocaleTimeString("en-US") : "—"}</td><td className="px-4 py-3 text-slate-600">{record.lastOut ? new Date(`${record.workDate}T${record.lastOut}`).toLocaleTimeString("en-US") : "—"}</td><td className="px-4 py-3 capitalize text-slate-600">{record.checkoutSource ?? "—"}</td><td className="px-4 py-3"><Badge tone={record.status === "complete" ? "success" : record.status === "missing_checkout" ? "warning" : "danger"}>{record.status.replaceAll("_", " ")}</Badge></td></tr>)}</tbody>
+              <tbody className="divide-y divide-slate-100">{mainDayRecords.map((record) => <tr key={record.id ?? `${record.rawName}-${record.workDate}`}><td className="px-4 py-3 font-medium text-slate-900">{record.employeeName}</td><td className="px-4 py-3 text-slate-600">{new Date(`${record.workDate}T00:00:00`).toLocaleDateString("en-US")}</td><td className="px-4 py-3 text-slate-600">{record.firstIn ? new Date(`${record.workDate}T${record.firstIn}`).toLocaleTimeString("en-US") : ""}</td><td className="px-4 py-3 text-slate-600">{record.lastOut ? new Date(`${record.workDate}T${record.lastOut}`).toLocaleTimeString("en-US") : ""}</td><td className="px-4 py-3 capitalize text-slate-600">{record.checkoutSource ?? ""}</td><td className="px-4 py-3"><Badge tone={record.status === "complete" ? "success" : record.status === "missing_checkout" ? "warning" : "danger"}>{record.status.replaceAll("_", " ")}</Badge></td></tr>)}</tbody>
             </table>
           </div>
         </DashboardSection>
       )}
       {hrScope === "MAIN" && selectedDayScope === "all" && selectedMonthScope !== "all" && <DashboardSection eyebrow="MAIN Office" title={`${formatMonthLabel(selectedMonthScope)} Overview`} description="Monthly totals are summarized here; use Attendance Records for full history."><div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">{[["Attendance Days", new Set(mainMonthRecords.map((r) => r.workDate)).size], ["Present Records", mainMonthRecords.filter((r) => r.employeeId).length], ["Late", mainMonthRecords.filter((r) => r.lateMinutes > 0).length], ["Half-Days", mainMonthRecords.filter((r) => r.halfDay).length], ["Missing Check-Outs", mainMonthRecords.filter((r) => r.status === "missing_checkout").length], ["Unmatched", mainMonthRecords.filter((r) => r.status === "unmatched_employee").length]].map(([label, value]) => <div key={String(label)} className="rounded-lg border border-slate-200 bg-white p-3"><p className="text-xs text-slate-500">{label}</p><p className="mt-1 text-xl font-semibold text-slate-900">{value}</p></div>)}</div><Button className="mt-4" onClick={() => navigate("/attendance-records")}>View Attendance Records</Button></DashboardSection>}
 
-      {isHr && <DashboardSection
+      {isHr && hrScope !== "ITC" && <DashboardSection
         eyebrow="Shortcuts"
         title="Quick Actions"
         description="Jump straight to the most common HR tasks."
@@ -735,6 +716,7 @@ export function Dashboard() {
           <StatCard
             label="Total Employees"
             value={activeEmployeeCount}
+            onClick={interactiveAdminMetrics ? () => setMetricView("employees") : undefined}
             icon={Users}
             tone="brand"
             accent
@@ -743,14 +725,16 @@ export function Dashboard() {
           <StatCard
             label="Late Records"
             value={lateRecords.length}
+            onClick={interactiveAdminMetrics ? () => setMetricView("lates") : undefined}
             icon={Clock}
             tone="warning"
             accent
             hint="In selected scope"
           />
-          {isHr && <StatCard
+          {(isHr || interactiveAdminMetrics) && <StatCard
             label="Absences"
             value={absences.length}
+            onClick={interactiveAdminMetrics ? () => setMetricView("absences") : undefined}
             icon={UserX}
             tone="danger"
             accent
@@ -759,6 +743,7 @@ export function Dashboard() {
           <StatCard
             label="Memo Alerts"
             value={memoAlerts.length}
+            onClick={isHr || interactiveAdminMetrics ? () => setShowPendingMemoModal(true) : undefined}
             icon={Bell}
             tone="warning"
             accent
@@ -766,176 +751,6 @@ export function Dashboard() {
               unreadMemoCount > 0 ? `${unreadMemoCount} unread` : "All reviewed"
             }
           />
-        </div>
-      </DashboardSection>
-
-      {isHr && <DashboardSection
-        eyebrow="Secondary"
-        title="Supporting Metrics"
-        description="Detailed timing figures and supporting counts."
-      >
-        <div className={`grid grid-cols-1 gap-4 sm:grid-cols-2 ${isHr ? "xl:grid-cols-3" : "xl:grid-cols-2"}`}>
-          <StatCard
-            label="Late Minutes"
-            value={totalLateMinutes}
-            icon={Hourglass}
-            tone="warning"
-            size="sm"
-            hint="Cumulative across records"
-          />
-          <StatCard
-            label="Undertime"
-            value={totalUndertime}
-            icon={Timer}
-            tone="info"
-            size="sm"
-            hint="Generated + manual"
-          />
-          {isHr && <StatCard
-            label="Files Uploaded"
-            value={uploadedFiles.length}
-            icon={FolderOpen}
-            tone="neutral"
-            size="sm"
-            hint="Attendance imports"
-          />}
-        </div>
-      </DashboardSection>}
-
-      <DashboardSection
-        eyebrow="Insights"
-        title="Late Activity Analysis"
-        description="Top late offenders and their cumulative late minutes."
-      >
-        <div className="grid grid-cols-1 gap-5 xl:grid-cols-3">
-          <DashboardCard
-            className="xl:col-span-2"
-            icon={<BarChart3 className="h-4.5 w-4.5" />}
-            iconTone="brand"
-            title="Top 5 Most Frequent Lates"
-            description="Employees with the most late records in the selected scope."
-            actions={
-              topLates.length > 0 ? (
-                <Badge tone="neutral">{lateSummary.length} tracked</Badge>
-              ) : null
-            }
-          >
-            {topLates.length > 0 ? (
-              <div className="-mx-1 h-[300px]">
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart
-                    data={topLates}
-                    margin={{ top: 8, right: 12, left: -8, bottom: 0 }}
-                    barCategoryGap="22%"
-                  >
-                    <defs>
-                      <linearGradient id="barFill" x1="0" y1="0" x2="0" y2="1">
-                        <stop
-                          offset="0%"
-                          stopColor="var(--color-brand-500)"
-                          stopOpacity={0.95}
-                        />
-                        <stop
-                          offset="100%"
-                          stopColor="var(--color-brand-700)"
-                          stopOpacity={0.95}
-                        />
-                      </linearGradient>
-                    </defs>
-                    <CartesianGrid
-                      strokeDasharray="3 3"
-                      stroke="var(--color-border)"
-                      vertical={false}
-                    />
-                    <XAxis
-                      dataKey="name"
-                      tick={{ fontSize: 11, fill: "#64748b" }}
-                      tickLine={false}
-                      axisLine={{ stroke: "var(--color-border)" }}
-                      interval={0}
-                      angle={-12}
-                      textAnchor="end"
-                      height={50}
-                    />
-                    <YAxis
-                      allowDecimals={false}
-                      tick={{ fontSize: 11, fill: "#64748b" }}
-                      tickLine={false}
-                      axisLine={false}
-                      width={28}
-                    />
-                    <Tooltip
-                      cursor={{ fill: "rgba(36,81,224,0.06)" }}
-                      contentStyle={{
-                        borderRadius: 8,
-                        border: "1px solid var(--color-border)",
-                        fontSize: 12,
-                        boxShadow: "0 4px 16px rgba(15,23,42,0.08)",
-                      }}
-                      formatter={(value) => [`${value} lates`, "Total"]}
-                    />
-                    <Bar
-                      dataKey="totalLates"
-                      fill="url(#barFill)"
-                      radius={[6, 6, 0, 0]}
-                      maxBarSize={56}
-                    >
-                      {topLates.map((entry) => (
-                        <Cell key={entry.name} />
-                      ))}
-                    </Bar>
-                  </BarChart>
-                </ResponsiveContainer>
-              </div>
-            ) : (
-              <EmptyState
-                icon={<BarChart3 className="h-6 w-6" />}
-                title="No chart data yet"
-                description="Upload attendance files to populate this chart."
-                bordered={false}
-                className="py-12"
-              />
-            )}
-          </DashboardCard>
-
-          <DashboardCard
-            icon={<Users className="h-4.5 w-4.5" />}
-            iconTone="brand"
-            title="Top Employees"
-            description="Most lates in the current report scope."
-          >
-            {topLates.length > 0 ? (
-              <ol className="space-y-2">
-                {topLates.map((employee, index) => (
-                  <li
-                    key={employee.name}
-                    className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 px-3 py-2.5 transition-colors hover:border-slate-300 hover:bg-slate-50"
-                  >
-                    <div className="flex min-w-0 items-center gap-3">
-                      <div className="flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-full border border-brand-100 bg-brand-50 text-xs font-semibold text-brand-700">
-                        {index + 1}
-                      </div>
-                      <div className="min-w-0">
-                        <p className="line-clamp-2 text-sm font-semibold leading-snug text-slate-900" title={employee.name}>
-                          {employee.name}
-                        </p>
-                        <p className="text-[11px] text-slate-500">
-                          {employee.totalMinutesLate} late minutes
-                        </p>
-                      </div>
-                    </div>
-                    <Badge tone="warning">{employee.totalLates} lates</Badge>
-                  </li>
-                ))}
-              </ol>
-            ) : (
-              <EmptyState
-                title="No summary yet"
-                description={isHr ? "Upload attendance files to populate this list." : "Attendance records in the selected scope will appear here."}
-                bordered
-              />
-            )}
-          </DashboardCard>
         </div>
       </DashboardSection>
 
@@ -1040,52 +855,6 @@ export function Dashboard() {
         </DashboardCard>
       </DashboardSection>
       </>}
-
-      {memoAlerts.length > 0 && (
-        <DashboardSection
-          eyebrow="Action Required"
-          title="Memo Reminders"
-          description="Employees with 4 or more lates that need a memo review."
-        >
-          <DashboardCard
-            icon={<Bell className="h-4.5 w-4.5" />}
-            iconTone="warning"
-            title={`${memoAlerts.length} pending memo${
-              memoAlerts.length === 1 ? "" : "s"
-            }`}
-            description="Review each employee and issue the appropriate memo."
-            actions={<Badge tone="warning">{unreadMemoCount} unread</Badge>}
-            padded={false}
-          >
-            <ul className="divide-y divide-slate-100">
-              {memoAlerts.map((alert) => (
-                <li
-                  key={alert.id}
-                  className="flex items-start gap-3 px-5 py-3.5 transition-colors hover:bg-slate-50/60"
-                >
-                  <div className="mt-0.5 flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full border border-warning-100 bg-warning-50 text-warning-700">
-                    <AlertTriangle className="h-4 w-4" />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center justify-between gap-3">
-                      <p className="truncate text-sm font-semibold text-slate-900">
-                        {alert.name}
-                      </p>
-                      <Badge tone="danger">{alert.totalLates} lates</Badge>
-                    </div>
-                    <p className="mt-1 text-xs leading-5 text-slate-600">
-                      {alert.message}
-                    </p>
-                    <p className="mt-1 text-[11px] text-slate-500">
-                      Total late minutes: {alert.totalMinutesLate}
-                    </p>
-                  </div>
-                </li>
-              ))}
-            </ul>
-          </DashboardCard>
-        </DashboardSection>
-      )}
 
       {showPendingMemoModal && (
         <div
@@ -1335,6 +1104,15 @@ export function Dashboard() {
         </div>
       )}
 
+      {metricView && (interactiveAdminMetrics || (metricView === "absences" && isHr)) && <ServiceModal compact compactContent title={{ employees: "Total Employees", lates: "Late Records", absences: "Absences" }[metricView]} subtitle={metricView === "employees" ? "Active roster" : `Current scope: ${filterLabel}`} onClose={() => setMetricView(null)}>
+        <div className="space-y-2">
+          {metricView === "employees" && activeEmployees.map((employee) => <article key={employee.id} className="flex items-center gap-3 rounded-lg border border-slate-200 bg-white p-3"><EmployeeAvatar employeeId={employee.id} name={employee.fullName} profilePhotoPath={employee.profilePhotoPath} size="sm" /><div><p className="text-sm font-semibold text-slate-900">{employee.fullName}</p><p className="text-xs text-slate-500">{employee.employer}</p></div></article>)}
+          {metricView === "lates" && lateRecords.map((record) => <article key={record.id} className="flex items-start gap-3 rounded-lg border border-slate-200 bg-white p-3"><EmployeeAvatar employeeId={record.employeeId} name={record.name} size="sm" /><div><p className="text-sm font-semibold text-slate-900">{record.name}</p><p className="text-xs text-slate-500">{record.date} · {record.timeIn} · {record.minutesLate} minutes late</p></div></article>)}
+          {metricView === "absences" && absences.map((record) => <article key={record.id} className="flex items-start gap-3 rounded-lg border border-slate-200 bg-white p-3"><EmployeeAvatar employeeId={record.employeeId} name={record.name} size="sm" /><div><p className="text-sm font-semibold text-slate-900">{record.name}</p><p className="text-xs text-slate-500">{record.date} · {record.sourceType === "manual" ? "Manual absence" : "System-generated absence"}</p><p className="text-xs text-slate-600">{record.reason}</p></div></article>)}
+          {(metricView === "employees" ? activeEmployees.length : metricView === "lates" ? lateRecords.length : absences.length) === 0 && <EmptyState title="No matching records" bordered={false} />}
+        </div>
+      </ServiceModal>}
+
       <ConfirmModal
         open={confirmState?.kind === "clear-all"}
         tone="danger"
@@ -1353,12 +1131,12 @@ export function Dashboard() {
           confirmState?.kind === "delete-file" ? (
             <>
               <span className="font-semibold">{confirmState.fileName}</span>{" "}
-              and only its late / undertime records generated from this file
-              will be moved to Trash. Manual HR records — exemptions,
-              absences, and manual undertime entries — will be kept and can
-              still be deleted individually from their own pages. You can
-              restore the file and its generated records from the Recycle
-              Bin.
+              and its generated Late / Undertime records will be moved to Trash.
+              {confirmState.linkedExemptionIds.length > 0 ? <>
+                <span className="mt-2 block">This file has {confirmState.linkedExemptionIds.length} linked Late Exemption record{confirmState.linkedExemptionIds.length === 1 ? "" : "s"}. Choose how to handle them:</span>
+                <label className="mt-2 flex cursor-pointer items-start gap-2 font-normal"><input type="radio" name="linked-exemption-delete-choice" checked={!trashLinkedExemptions} onChange={() => setTrashLinkedExemptions(false)} className="mt-0.5 accent-blue-600" /> <span>Keep the linked exemptions active.</span></label>
+                <label className="mt-1 flex cursor-pointer items-start gap-2 font-normal"><input type="radio" name="linked-exemption-delete-choice" checked={trashLinkedExemptions} onChange={() => setTrashLinkedExemptions(true)} className="mt-0.5 accent-blue-600" /> <span>Move linked exemptions to the Recycle Bin with this upload.</span></label>
+              </> : <span className="mt-2 block">Manual HR records are not affected. You can restore the upload and its generated records from the Recycle Bin.</span>}
             </>
           ) : null
         }
