@@ -287,6 +287,7 @@ export default function LoginPage() {
                 <form onSubmit={handleSubmit} className="space-y-5">
                   <Select
                     label="Sign in as"
+                    required
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                   >
@@ -299,6 +300,7 @@ export default function LoginPage() {
 
                   <Input
                     label="Password"
+                    required
                     type="password"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}

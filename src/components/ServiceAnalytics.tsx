@@ -53,10 +53,8 @@ export function ServiceAnalytics({ events, employeeById, onViewRecords, selected
   const attributionRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
-  const mapViewRef = useRef(mapView);
   const dragRef = useRef<{ x: number; y: number; startX: number; startY: number; moved: boolean } | null>(null);
   const suppressClickRef = useRef(false);
-  mapViewRef.current = mapView;
   useEffect(() => {
     if (!attributionOpen) return;
     const onPointerDown = (event: PointerEvent) => {
@@ -75,14 +73,13 @@ export function ServiceAnalytics({ events, employeeById, onViewRecords, selected
       event.preventDefault();
       const rect = svgRef.current?.getBoundingClientRect();
       if (!rect) return;
-      const next = zoomProvinceViewBox(mapViewRef.current, event.deltaY < 0 ? "in" : "out", rect.width, rect.height,
+      const next = zoomProvinceViewBox(mapView, event.deltaY < 0 ? "in" : "out", rect.width, rect.height,
         provinceContentBounds, event.clientX - rect.left, event.clientY - rect.top);
-      mapViewRef.current = next;
       setMapView(next);
     };
     map.addEventListener("wheel", onWheel, { passive: false });
     return () => map.removeEventListener("wheel", onWheel);
-  }, []);
+  }, [mapView]);
   const changeZoom = (direction: "in" | "out") => setMapView(previous => {
     const rect = svgRef.current?.getBoundingClientRect();
     return rect ? zoomProvinceViewBox(previous, direction, rect.width, rect.height, provinceContentBounds) : previous;
@@ -125,9 +122,9 @@ export function ServiceAnalytics({ events, employeeById, onViewRecords, selected
   };
   const analytics = useMemo(() => aggregateServiceAnalytics(events), [events]);
   const provinceData = useMemo(() => aggregateProvinceServices(events, provinceNames), [events]);
-  const selectedProvince = selectedKey ? provinceData.provinces.get(selectedKey) : undefined;
+  const activeSelectedKey = selectedRecordIds === null ? null : selectedKey;
+  const selectedProvince = activeSelectedKey ? provinceData.provinces.get(activeSelectedKey) : undefined;
   const hoveredProvince = hoveredKey ? provinceData.provinces.get(hoveredKey) : undefined;
-  useEffect(() => { if (selectedRecordIds === null) { setSelectedKey(null); setSelectedClientKey(null); } }, [selectedRecordIds]);
   const selectProvince = (name: string) => {
     const province = provinceData.provinces.get(name);
     if (!province) return;
@@ -170,11 +167,11 @@ export function ServiceAnalytics({ events, employeeById, onViewRecords, selected
             {provincePaths.map(feature => {
               const province = provinceData.provinces.get(feature.name);
               const count = province?.completedCount ?? 0;
-              const highlighted = hoveredKey === feature.name || selectedKey === feature.name;
+              const highlighted = hoveredKey === feature.name || activeSelectedKey === feature.name;
               return <path key={feature.key} d={feature.path} fillRule="evenodd" role="button" tabIndex={0}
                 data-province-name={feature.name}
                 aria-label={`${feature.name}: ${count} completed Service${count === 1 ? "" : "s"}`}
-                aria-pressed={selectedKey === feature.name}
+                aria-pressed={activeSelectedKey === feature.name}
                 className={`${mapView.width < DEFAULT_PROVINCE_VIEWBOX.width ? dragging ? "cursor-grabbing" : "cursor-grab" : "cursor-pointer"} transition-[fill,stroke,filter] duration-200 focus:outline-none focus-visible:stroke-cyan-200`}
                 style={{ fill: serviceProvinceColor(count, highlighted), stroke: highlighted ? "var(--service-map-outline-active)" : count > 0 ? "var(--service-map-outline-served)" : "var(--service-map-outline)", filter: count > 0 || highlighted ? "url(#service-province-glow)" : undefined }}
                 strokeWidth={highlighted ? 1.65 : count > 0 ? 0.95 : 0.72} vectorEffect="non-scaling-stroke" onClick={() => selectProvince(feature.name)}

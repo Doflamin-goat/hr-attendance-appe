@@ -53,9 +53,9 @@ test("ITC Admin metric cards open source-backed results and include Absences", (
   assert.doesNotMatch(page, /title="Key Metrics"/);
 });
 
-test("sidebar groups keep Late in Attendance Management and preserve profile styling", () => {
+test("sidebar groups keep Late Records in Attendance Management and preserve profile styling", () => {
   const page = source("components/layout/RootLayout.tsx");
-  assert.match(page, /name: "Late", href: "\/lates"/);
+  assert.match(page, /name: "Late Records", href: "\/lates"/);
   assert.match(page, /label: "Service Management"/);
   assert.doesNotMatch(page, /item\.href !== "\/lates"/);
   assert.match(page, /aspect-square shrink-0.*rounded-full/);

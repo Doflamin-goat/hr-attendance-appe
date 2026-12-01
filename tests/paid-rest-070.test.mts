@@ -20,13 +20,13 @@ test("weekday and Saturday default periods and morning-only time validation", ()
 });
 
 test("one searchable Service control, derived date, editable period, and manual employee selection", () => {
-  assert.equal((page.match(/<label[^>]*>Service Reference<\/label>/g) ?? []).length, 1);
+  assert.equal((page.match(/<label[^>]*>Service Reference <span aria-hidden="true" className="text-danger-600">\*<\/span><\/label>/g) ?? []).length, 1);
   assert.doesNotMatch(page, /Search Service Reference|Service Start \(Manila\)|Service End \(Manila\)/);
   assert.match(page, /role="combobox"/);
   assert.match(page, /event\.serviceRef} \$\{event\.client} \$\{event\.location}/);
   assert.match(page, /<Input label="Rest Date" type="date" value=\{form\.restDate} readOnly/);
-  assert.match(page, /<Input label="Rest Start" type="time"/);
-  assert.match(page, /<Input label="Rest End" type="time"/);
+  assert.match(page, /<Input label="Rest Start" required type="time"/);
+  assert.match(page, /<Input label="Rest End" required type="time"/);
   assert.match(page, /setForm\(\{ serviceId: id, employeeIds: \[\]/);
   assert.match(page, /checked=\{form\.employeeIds\.includes\(id\)\}/);
   assert.match(page, /setForm\(\{ serviceId: first\.serviceEventId, employeeIds: members\.map\(row => row\.employeeId\)/);

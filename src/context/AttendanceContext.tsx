@@ -2,6 +2,7 @@ import React, {
   createContext,
   useContext,
   useEffect,
+  useEffectEvent,
   useMemo,
   useState,
   type ReactNode,
@@ -474,6 +475,7 @@ export const AttendanceProvider = ({ children }: { children: ReactNode }) => {
     }
   };
 
+  const loadCurrentDatabaseData = useEffectEvent(() => applyDatabaseData(true));
   useEffect(() => {
     if (authLoading || !workspace || !userId) return;
 
@@ -481,7 +483,7 @@ export const AttendanceProvider = ({ children }: { children: ReactNode }) => {
 
     async function loadInitialData() {
       try {
-        await applyDatabaseData(true);
+        await loadCurrentDatabaseData();
         if (isMounted) setNotificationDataIdentity(`${userId}:${workspace}`);
       } catch (error) {
         console.error("Failed to load attendance data from Supabase:", error);
@@ -2168,7 +2170,7 @@ const getTeam = (name: string) => {
 
     // Keep the established report sheets first; supplementary sheets follow them.
     await appendComprehensiveReport(workbook, {
-      workspace, exemptions,
+      workspace, role, exemptions,
       month: selectedMonthScope, day: selectedDayScope, scopeLabel: reportScope,
     });
 

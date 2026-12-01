@@ -24,5 +24,6 @@ export {
   SkeletonDashboardCard,
 } from "./Skeleton";
 export { StatusBadge, type StatusKind } from "./StatusBadge";
-export { ToastProvider, toast, type ToastTone, type ToastOptions } from "./Toast";
+export { ToastProvider } from "./Toast";
+export { toast, type ToastTone, type ToastOptions } from "./toastStore";
 export { ThemeToggle } from "./ThemeToggle";

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, ImagePlus, LoaderCircle, X } from "lucide-react";
 import type { ExemptionPicture } from "../../context/AttendanceContext";
 import { Button } from "../ui";
@@ -18,10 +18,11 @@ function PictureViewer({
 }) {
   const closeRef = useRef<HTMLButtonElement>(null);
   const actionRef = useRef({ onClose, onNavigate });
-  const [imageLoading, setImageLoading] = useState(true);
-  const [imageFailed, setImageFailed] = useState(false);
+  const [imageState, setImageState] = useState({ url: pictures[index]?.url, loading: true, failed: false });
   const picture = pictures[index];
-  actionRef.current = { onClose, onNavigate };
+  const imageLoading = imageState.url === picture?.url ? imageState.loading : true;
+  const imageFailed = imageState.url === picture?.url && imageState.failed;
+  useLayoutEffect(() => { actionRef.current = { onClose, onNavigate }; }, [onClose, onNavigate]);
 
   useEffect(() => {
     const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -40,7 +41,6 @@ function PictureViewer({
       previousFocus?.focus();
     };
   }, []);
-  useEffect(() => { setImageLoading(true); setImageFailed(false); }, [picture?.url]);
 
   return (
     <div className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-950/80 p-2 backdrop-blur-sm sm:p-5" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
@@ -53,12 +53,12 @@ function PictureViewer({
           <button ref={closeRef} type="button" onClick={onClose} aria-label="Close picture viewer" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-slate-600 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"><X className="h-5 w-5" /></button>
         </header>
         <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-slate-950 px-2 py-3 sm:px-12 sm:py-5">
-          {picture && !imageFailed && <img src={picture.url} alt={`Evidence picture ${index + 1} for ${employeeName}`} onLoad={() => setImageLoading(false)} onError={() => { setImageLoading(false); setImageFailed(true); }} className={`max-h-[calc(92vh-170px)] max-w-full object-contain transition-opacity ${imageLoading ? "opacity-0" : "opacity-100"}`} />}
+          {picture && !imageFailed && <img src={picture.url} alt={`Evidence picture ${index + 1} for ${employeeName}`} onLoad={() => setImageState({ url: picture.url, loading: false, failed: false })} onError={() => setImageState({ url: picture.url, loading: false, failed: true })} className={`max-h-[calc(92vh-170px)] max-w-full object-contain transition-opacity ${imageLoading ? "opacity-0" : "opacity-100"}`} />}
           {imageLoading && !imageFailed && <div className="absolute flex items-center gap-2 text-sm text-white/80" role="status"><LoaderCircle className="h-5 w-5 animate-spin" />Loading picture…</div>}
           {imageFailed && <div className="flex flex-col items-center gap-2 px-4 text-center text-sm text-white/80" role="status"><ImagePlus className="h-8 w-8" /><span>This picture could not be loaded.</span></div>}
           {pictures.length > 1 && <>
-            <button type="button" onClick={() => onNavigate(-1)} disabled={index === 0} aria-label="Previous picture" className="absolute left-2 flex h-10 w-10 items-center justify-center rounded-full bg-white/95 text-slate-800 shadow-lg hover:bg-white disabled:cursor-not-allowed disabled:opacity-40 sm:left-4 sm:h-12 sm:w-12"><ChevronLeft className="h-6 w-6" /></button>
-            <button type="button" onClick={() => onNavigate(1)} disabled={index === pictures.length - 1} aria-label="Next picture" className="absolute right-2 flex h-10 w-10 items-center justify-center rounded-full bg-white/95 text-slate-800 shadow-lg hover:bg-white disabled:cursor-not-allowed disabled:opacity-40 sm:right-4 sm:h-12 sm:w-12"><ChevronRight className="h-6 w-6" /></button>
+            <button type="button" onClick={() => onNavigate(-1)} disabled={index === 0} aria-label="Previous picture" className="absolute left-2 flex h-10 w-10 items-center justify-center rounded-full bg-white/95 text-on-white shadow-lg hover:bg-white disabled:cursor-not-allowed disabled:opacity-40 sm:left-4 sm:h-12 sm:w-12"><ChevronLeft className="h-6 w-6" /></button>
+            <button type="button" onClick={() => onNavigate(1)} disabled={index === pictures.length - 1} aria-label="Next picture" className="absolute right-2 flex h-10 w-10 items-center justify-center rounded-full bg-white/95 text-on-white shadow-lg hover:bg-white disabled:cursor-not-allowed disabled:opacity-40 sm:right-4 sm:h-12 sm:w-12"><ChevronRight className="h-6 w-6" /></button>
           </>}
         </div>
         <footer className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-4 py-3 sm:px-6">

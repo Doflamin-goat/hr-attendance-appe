@@ -1,6 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
 import { useEmployees } from "../../context/EmployeesContext";
-import { getEmployeePhotoUrl, normalizeEmployeeName } from "../../services/employeeService";
+import {
+  getCachedEmployeePhotoUrl,
+  getEmployeePhotoUrl,
+  isEmployeePhotoFailed,
+  markEmployeePhotoFailed,
+  markEmployeePhotoLoaded,
+  normalizeEmployeeName,
+} from "../../services/employeeService";
 
 type Props = {
   employeeId?: string | null;
@@ -10,7 +17,7 @@ type Props = {
   className?: string;
 };
 
-export function employeeInitials(name: string) {
+function employeeInitials(name: string) {
   return name.replace(/,/g, " ").split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0]?.toUpperCase()).join("") || "?";
 }
 
@@ -18,19 +25,28 @@ export function EmployeeAvatar({ employeeId, name, profilePhotoPath, size = "md"
   const { employees } = useEmployees();
   const employee = useMemo(() => employees.find((item) => employeeId ? item.id === employeeId : normalizeEmployeeName(item.fullName) === normalizeEmployeeName(name)), [employeeId, employees, name]);
   const path = profilePhotoPath !== undefined ? profilePhotoPath : employee?.profilePhotoPath ?? null;
-  const [url, setUrl] = useState<string | null>(null);
-  const [failed, setFailed] = useState(false);
+  const [photo, setPhoto] = useState<{ path: string; url: string } | null>(() => {
+    if (!path) return null;
+    const url = getCachedEmployeePhotoUrl(path);
+    return url ? { path, url } : null;
+  });
+  const [failedPath, setFailedPath] = useState<string | null>(() => path && isEmployeePhotoFailed(path) ? path : null);
 
   useEffect(() => {
     let active = true;
-    setFailed(false);
-    setUrl(null);
-    if (path) void getEmployeePhotoUrl(path).then((value) => { if (active) setUrl(value); }).catch(() => { if (active) setFailed(true); });
+    if (!path || getCachedEmployeePhotoUrl(path) || isEmployeePhotoFailed(path)) return;
+    void getEmployeePhotoUrl(path).then((url) => {
+      if (active) setPhoto({ path, url });
+    }).catch(() => {
+      if (active) setFailedPath(path);
+    });
     return () => { active = false; };
   }, [path]);
 
   const dimensions = size === "sm" ? "h-8 w-8 text-[10px]" : size === "lg" ? "h-20 w-20 text-xl" : "h-10 w-10 text-xs";
   const styles = `${dimensions} flex-shrink-0 rounded-full border border-brand-100 bg-brand-50 object-cover text-brand-700 ${className}`;
-  if (url && !failed) return <img src={url} alt={`${name} profile`} loading="lazy" onError={() => setFailed(true)} className={styles} />;
+  const cachedUrl = path ? getCachedEmployeePhotoUrl(path) : null;
+  const visibleUrl = cachedUrl ?? (photo?.path === path ? photo.url : null);
+  if (path && visibleUrl && failedPath !== path && !isEmployeePhotoFailed(path)) return <img src={visibleUrl} alt={`${name} profile`} loading="lazy" onLoad={() => markEmployeePhotoLoaded(path, visibleUrl)} onError={() => { markEmployeePhotoFailed(path); setFailedPath(path); }} className={styles} />;
   return <div className={`${styles} flex items-center justify-center font-semibold`} aria-label={`${name} initials`}>{employeeInitials(name)}</div>;
 }

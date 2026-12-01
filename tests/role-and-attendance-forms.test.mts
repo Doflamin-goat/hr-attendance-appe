@@ -602,7 +602,7 @@ test("Recycle Bin Delete All is confirmed, scoped, sequential, and partial-failu
   const migration = readFileSync(new URL("../supabase/migrations/035_permanently_delete_recycle_bin_item.sql", import.meta.url), "utf8");
   assert.match(page, /deletedAttendanceCount > 0/);
   assert.match(page, /title="Permanently delete all items\?"/);
-  assert.match(page, /This will permanently delete all items currently in your Recycle Bin\. This action cannot be undone\./);
+  assert.match(page, /This permanently deletes the attendance files and HR attendance records in this Recycle Bin\. Confidential Suspensions and Service records are excluded\./);
   assert.match(page, /confirmLabel="Delete All Permanently"/);
   assert.match(page, /onCancel=\{\(\) => \(deleteAllBusy \? null : setDeleteAllOpen\(false\)\)\}/);
   assert.match(context, /for \(const file of deletedAttendanceData\.uploadedFiles\)/);
@@ -741,7 +741,7 @@ test("MAIN Attendance Records uses human-readable month labels and editable chec
   assert.match(page, /Current Last Out/);
   assert.match(page, /Current Source/);
   assert.match(page, /Final Check-Out Time/);
-  assert.match(page, /Optional Note/);
+  assert.match(page, /<Textarea label="Note"/);
 });
 
 test("migration 027 preserves original biometric checkout and recalculates only generated undertime", () => {
@@ -892,16 +892,19 @@ test("MAIN rejected leave counts are employee, year, workspace, and active-recor
   assert.equal(calculateAnnualLeaveTotals([{ leaveDate: "2026-01-02", status: "rejected", durationMinutes: 480 }], 2026, 0).remaining, ANNUAL_LEAVE_ENTITLEMENT_MINUTES);
 });
 
-test("Leave registry shows SIL and VL balances while preserving rejected history", () => {
+test("Leave registry shows SIL and VL balances while preserving all historical decisions", () => {
   const registry = readFileSync(new URL("../src/components/leave/LeaveRegistry.tsx", import.meta.url), "utf8");
   const leave = readFileSync(new URL("../src/pages/Leave.tsx", import.meta.url), "utf8");
   const admin = readFileSync(new URL("../src/components/leave/AdminLeaveApprovals.tsx", import.meta.url), "utf8");
   assert.match(registry, />SIL Leave<\/th>/);
   assert.match(registry, />VL Leave<\/th>/);
   assert.doesNotMatch(registry, />Annual Entitlement<\/th>|>Remaining Leave<\/th>/);
-  assert.match(registry, /cancelledRequests/);
-  assert.match(leave, /cancelledRequests=\{cancelledRequests\}/);
-  assert.match(admin, /cancelledRequests=\{cancelledRequests\}/);
+  assert.match(registry, /historyRequests\.filter\(\(item\) => item\.employeeId === selectedId\)/);
+  assert.match(registry, /<LeaveHistoryModal[^>]*requests=\{selectedHistory\}/);
+  assert.match(leave, /historyRequests=\{historyRequests\}/);
+  assert.match(admin, /historyRequests=\{historyRequests\}/);
+  const history = readFileSync(new URL("../src/components/leave/LeaveHistoryModal.tsx", import.meta.url), "utf8");
+  assert.match(history, /<option value="cancelled">Cancelled<\/option>/);
 });
 
 test("MAIN exemption history filters and summaries compose without changing records", () => {
@@ -925,8 +928,8 @@ test("MAIN exemption history UI is scope-aware and preserves record actions", ()
   const page = readFileSync(new URL("../src/pages/Exemptions.tsx", import.meta.url), "utf8");
   assert.match(page, /title="Search & Filters"/);
   assert.match(page, /placeholder="Search employee"/);
-  assert.match(page, /All Years/); assert.match(page, /All Months/); assert.match(page, /All Statuses/);
-  assert.match(page, /Newest First/); assert.match(page, /Oldest First/);
+  assert.match(page, /All Years/); assert.match(page, /All Months/);
+  assert.match(page, /status: "all",\s*sort: "newest"/);
   assert.match(page, /Total Requests/); assert.match(page, /exemptionSummary\.approved/); assert.match(page, /exemptionSummary\.declined/); assert.match(page, /exemptionSummary\.pending/);
   assert.match(page, /Restore Late Record/); assert.match(page, /setDeleteTarget/);
   assert.match(page, /filterExemptionHistory\(exemptions/);
@@ -939,9 +942,7 @@ test("ITC exemptions share the MAIN search, filter, sort, and summary experience
   assert.match(page, /Search Employee/);
   assert.match(page, /All Years/);
   assert.match(page, /All Months/);
-  assert.match(page, /All Statuses/);
-  assert.match(page, /Newest First/);
-  assert.match(page, /Oldest First/);
+  assert.match(page, /status: "all",\s*sort: "newest"/);
   assert.match(page, /Total Requests/);
   assert.match(page, /exemptionSummary\.pending/);
 });
@@ -958,7 +959,8 @@ test("late and undertime records retain Employee Master UUIDs and forms use link
   assert.doesNotMatch(undertime, /label="From time"/);
   assert.doesNotMatch(undertime, /label="To time"/);
   assert.match(undertime, /Matching Attendance Record/);
-  assert.match(undertime, /Add informed person \(optional\)/);
+  assert.match(undertime, /Add informed person/);
+  assert.doesNotMatch(undertime, /Add informed person \(optional\)/i);
 });
 
 test("leave balance uses a manual offset and approved usage", () => {
@@ -996,7 +998,7 @@ test("leave informed-person validation uses selected chips instead of the search
   const page = readFileSync(new URL("../src/pages/Leave.tsx", import.meta.url), "utf8");
   const informedSelector = page.match(/<SearchableCombobox label="Who was informed"[\s\S]*?\/>/)?.[0] ?? "";
   assert.ok(informedSelector);
-  assert.doesNotMatch(informedSelector, /\brequired\b/);
+  assert.match(informedSelector, /required nativeRequired=\{false\}/);
   assert.match(page, /form\.informed\.length === 0/);
   assert.match(page, /informedParties: form\.informed/);
 });
@@ -1107,7 +1109,8 @@ test("Admin exemption history is searchable and pending cards use a subtle warni
   assert.match(approvals, /filteredHistory = history\.filter/);
   assert.match(approvals, /Search employee name/);
   assert.match(approvals, /exemption \{filteredHistory\.length === 1 \? "record" : "records"\}/);
-  assert.match(approvals, /border-warning-200 bg-white/);
+  assert.match(approvals, /pending\.map\(\(item\) =>/);
+  assert.match(approvals, /rounded-xl border border-slate-200 bg-white p-4 shadow-sm/);
   assert.doesNotMatch(approvals, /bg-slate-950\/20/);
 });
 
@@ -1139,7 +1142,7 @@ test("global footer and public information routes expose no fake support link", 
   assert.doesNotMatch(footer, /Support this project|Buy me a coffee|SUPPORT_URL/);
   assert.match(footer, /to="\/privacy"/);
   assert.match(branding, /SUPPORT_URL: string \| null = null/);
-  assert.match(layout, /<AppFooter compact/);
+  assert.match(layout, /<footer[^>]*>© 2026 APP Electric Corporation<\/footer>/);
   assert.match(login, /<AppFooter/);
 });
 
@@ -1503,11 +1506,13 @@ test("rendered Submit button uses only visible exemption fields", () => {
 test("optional informed people and exact manual-undertime source linkage are preserved", () => {
   const absence = readFileSync(new URL("../src/pages/Absences.tsx", import.meta.url), "utf8");
   const undertime = readFileSync(new URL("../src/pages/Undertime.tsx", import.meta.url), "utf8");
-  assert.match(absence, /Add informed person \(optional\)/);
+  assert.match(absence, /Add informed person/);
+  assert.doesNotMatch(absence, /Add informed person \(optional\)/i);
   assert.match(undertime, /Matching Attendance Record/);
   assert.match(undertime, /sourceLateRecordId: hrScope === "MAIN" \? undefined : sourceRecordId/);
   assert.match(undertime, /sourceAttendanceRecordId: hrScope === "MAIN" \? sourceRecordId : undefined/);
-  assert.match(undertime, /Add informed person \(optional\)/);
+  assert.match(undertime, /Add informed person/);
+  assert.doesNotMatch(undertime, /Add informed person \(optional\)/i);
   assert.doesNotMatch(undertime, /<Input label="From time"/);
   assert.doesNotMatch(undertime, /<Input label="To time"/);
   assert.deepEqual(attendanceRecordRange("2026-09-07", "9:03:00 AM"), { kind: "undertime", from: "08:00", to: "09:03", minutes: 63 });
@@ -1968,12 +1973,9 @@ test("Admin dashboard gates upload, export, and file history behind the HR role"
   assert.doesNotMatch(pageHeader, /Upload Attendance/);
   assert.match(dashboard, /label: "Upload Attendance"/);
   assert.doesNotMatch(dashboard, /title="Supporting Metrics"/);
-  const lateAnalysis = dashboard.slice(dashboard.indexOf('title="Late Activity Analysis"'), dashboard.indexOf("{isHr && <>", dashboard.indexOf('title="Late Activity Analysis"')));
-  assert.match(lateAnalysis, /label="Late Incidents"/);
-  assert.match(lateAnalysis, /label="Employees Affected"/);
-  assert.match(lateAnalysis, /label="Late Minutes"/);
-  assert.match(lateAnalysis, /label="Repeat Offenders"/);
-  assert.doesNotMatch(lateAnalysis, /BarChart|Top 5 Most Frequent Lates/);
+  assert.match(dashboard, /label="Late"[\s\S]*?value=\{lateRecords\.length\}/);
+  assert.match(dashboard, /metricView === "lates" && lateRecords\.map\(\(record\)/);
+  assert.doesNotMatch(dashboard, /title="Late Activity Analysis"|Top 5 Most Frequent Lates/);
 });
 
 test("employee profile photos use Employee Master UUID paths and a private scoped bucket", () => {
@@ -2010,7 +2012,7 @@ test("shared EmployeeAvatar resolves current Employee Master photo and falls bac
   assert.match(avatar, /employees\.find/);
   assert.match(avatar, /item\.id === employeeId/);
   assert.match(avatar, /employeeInitials\(name\)/);
-  assert.match(avatar, /onError=\{\(\) => setFailed\(true\)\}/);
+  assert.match(avatar, /onError=\{\(\) => \{ markEmployeePhotoFailed\(path\); setFailedPath\(path\); \}\}/);
   assert.match(avatar, /loading="lazy"/);
 });
 
@@ -2067,12 +2069,13 @@ test("manual attendance mutations are database-first and failures remain visible
   assert.match(service, /for \(const table of tables\)[\s\S]*?if \(error\) errors\.push[\s\S]*?failed: errors\.length/);
 });
 
-test("ITC File History hides matching diagnostics while MAIN keeps the complete column contract", () => {
+test("File History keeps the six requested columns and protects filenames and actions by role", () => {
   const dashboard = readFileSync(new URL("../src/pages/Dashboard.tsx", import.meta.url), "utf8");
-  assert.match(dashboard, /hrScope === "ITC"[\s\S]*?uploadedColumns\.filter/);
-  assert.match(dashboard, /\["attendanceRange", "matched", "unmatched"\]/);
-  assert.match(dashboard, /: uploadedColumns/);
-  assert.match(dashboard, /min-w-\[190px\][\s\S]*?inline-flex[\s\S]*?uploadedDate[\s\S]*?text-slate-400[\s\S]*?uploadedTime/);
+  const columns = dashboard.slice(dashboard.indexOf("const uploadedColumns"), dashboard.indexOf("const scopeChip"));
+  for (const header of ["File Name", "Uploaded", "Generated Records", "Lates", "Undertime", "Actions"]) assert.match(columns, new RegExp(`header: "${header}"`));
+  assert.match(columns, /render: \(row\) => isHr \?/);
+  assert.match(dashboard, /uploadedRows\.slice\(0, 5\)/);
+  assert.match(dashboard, /rows=\{pagedUploadedRows\}/);
 });
 
 test("ITC history pages reuse the scoped searchable Employee Master filter", () => {

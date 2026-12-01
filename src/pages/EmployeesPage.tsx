@@ -1,21 +1,32 @@
-import { useMemo, useState } from "react";
+import { useLocation, useNavigate } from "react-router";
+import { rankComboboxOptions } from "../utils/comboboxSearch";
+import { employeeDirectoryDistribution, employeePage } from "../utils/employeeDirectory";
+import "./employees.css";
+import "./employees-refinements.css";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Search,
   Users,
   UserPlus,
-  Pencil,
-  Power,
   RefreshCw,
-  AlertCircle,
-  UserMinus,
-  Building2,
+  Plus,
+  ChevronsUpDown,
+  ArrowUp,
+  ArrowDown,
+  LayoutGrid,
+  List,
+  ChevronLeft,
+  ChevronRight,
+  UserRound,
+  Pencil,
+  UserRoundX,
 } from "lucide-react";
 import { useAttendance } from "../context/AttendanceContext";
 import { useEmployees } from "../context/EmployeesContext";
 import { useAuth } from "../context/AuthContext";
+import { usePreferences } from "../context/PreferencesContext";
 import {
   PageHeader,
-  StatCard,
   Card,
   Input,
   Select,
@@ -23,23 +34,26 @@ import {
   DataTable,
   ConfirmModal,
   AlertMessage,
-  StatusBadge,
   SkeletonTable,
   toast,
   type Column,
 } from "../components/ui";
 import { EmployeeFormModal } from "../components/employees/EmployeeFormModal";
 import { EmployeeAvatar } from "../components/employees/EmployeeAvatar";
+import { RowActionMenu } from "../components/ui/RowActionMenu";
 import {
+  getEmployeeProfile,
   normalizeEmployeeName,
+  preloadEmployeePhotos,
   type Employee,
   type EmployeeInput,
   type Workspace,
 } from "../services/employeeService";
 import { countUndertimeRecords } from "../utils/attendanceForms";
-import { displayAttendanceCount, displayOptionalValue } from "../utils/displayValues";
+import { displayOptionalValue } from "../utils/displayValues";
 
 type StatusFilter = "active" | "inactive" | "all";
+type StatusFilterSelection = StatusFilter | "default";
 type WorkspaceFilter = "all" | "APP" | "WAIS" | "WATTS APP" | "M2B";
 
 type EmployeeRow = {
@@ -63,33 +77,20 @@ type ConfirmState =
   | { kind: "restore"; id: string; name: string }
   | null;
 
-function formatCount(value: number) {
-  return displayAttendanceCount(value);
-}
-
 function RowStatusBadge({ status }: { status: EmployeeRow["status"] }) {
-  if (status === "active") return <StatusBadge kind="active" />;
-  if (status === "inactive") return <StatusBadge kind="inactive" />;
-  return <StatusBadge kind="unregistered" />;
-}
-
-function CompanyBadge({ workspace }: { workspace: Workspace | null }) {
-  if (!workspace) {
-    return null;
-  }
-  return <StatusBadge kind={workspace === "APP" ? "app" : "wais"} />;
+  const label = status === "unregistered" ? "Unregistered" : status === "inactive" ? "Inactive" : "Active";
+  return <span className={`employee-directory-status employee-directory-status-${status}`}><span aria-hidden="true" className="employee-directory-status-dot"/>{label}</span>;
 }
 
 export default function EmployeesPage() {
+  const { preferences } = usePreferences();
   const { role, hrScope } = useAuth();
+  const navigate = useNavigate();
+  const location = useLocation();
   const readOnly = role === "Admin";
   const { workspace: currentWorkspace } = useAuth();
   const {
     employees,
-    activeEmployeeCount,
-    inactiveEmployeeCount,
-    appActiveCount,
-    waisActiveCount,
     loading,
     error,
     refresh,
@@ -107,11 +108,23 @@ export default function EmployeesPage() {
     manualUndertimes = [],
   } = useAttendance();
 
-  const [search, setSearch] = useState("");
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>("active");
+  const savedFilters = (location.state as { directoryFilters?: { search?: string; statusFilter?: StatusFilter; workspaceFilter?: WorkspaceFilter; department?: string;  position?: string; view?: "list" | "grid"; page?: number; pageSize?: number } } | null)?.directoryFilters;
+  const [search, setSearch] = useState(savedFilters?.search ?? "");
+  const [distributionHidden, setDistributionHidden] = useState(true);
+  const [rowEntrance, setRowEntrance] = useState(true);
+  useEffect(() => { const frame=requestAnimationFrame(()=>setDistributionHidden(false)); const done=window.setTimeout(()=>setRowEntrance(false),1700); return ()=>{cancelAnimationFrame(frame);window.clearTimeout(done);}; }, []);
+  const [statusFilter, setStatusFilter] = useState<StatusFilterSelection>(savedFilters?.statusFilter === "active" || !savedFilters?.statusFilter ? "default" : savedFilters.statusFilter);
   const [workspaceFilter, setWorkspaceFilter] =
-    useState<WorkspaceFilter>("all");
+    useState<WorkspaceFilter>(savedFilters?.workspaceFilter ?? "all");
 
+  const [departmentFilter, setDepartmentFilter] = useState(savedFilters?.department ?? "all");
+    const [positionFilter, setPositionFilter] = useState(savedFilters?.position ?? "all");
+  const [view, setView] = useState<"list" | "grid">(savedFilters?.view ?? "list");
+  const [page, setPage] = useState(savedFilters?.page ?? 1);
+  const [pageSize, setPageSize] = useState(savedFilters?.pageSize ?? preferences.rows);
+  useEffect(() => { if (!savedFilters?.pageSize) setPageSize(preferences.rows); }, [preferences.rows, savedFilters?.pageSize]);
+  const [sortKey, setSortKey] = useState<"name" | "department" | "position" | "startDate" | "status">("name");
+  const [sortDesc, setSortDesc] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
   const [modalMode, setModalMode] = useState<"add" | "edit">("add");
   const [editing, setEditing] = useState<Employee | null>(null);
@@ -215,6 +228,7 @@ export default function EmployeesPage() {
     );
   }, [
     employees,
+    hrScope,
     lateRecords,
     exemptions,
     absences,
@@ -222,35 +236,41 @@ export default function EmployeesPage() {
     manualUndertimes,
   ]);
 
+  const { total: totalHeadcount, app: appActiveCount, wais: waisActiveCount, inactive: inactiveEmployeeCount } = employeeDirectoryDistribution(employees);
   const filteredRows = useMemo(() => {
-    const keyword = search.trim().toLowerCase();
-
-    return rows.filter((row) => {
-      if (statusFilter === "active" && row.status !== "active") return false;
-      if (statusFilter === "inactive" && row.status !== "inactive") return false;
-
-      if (workspaceFilter !== "all") {
-        // Unregistered rows have no workspace; only show them on "All" to avoid
-        // hiding legitimate attendance data unexpectedly.
-        if (!row.employer) return false;
-        if (row.employer !== workspaceFilter) return false;
-      }
-
-      if (!keyword) return true;
-
-      const haystack = [
-        row.fullName,
-        row.employer ?? "",
-        row.employeeNumber ?? "",
-        row.department ?? "",
-        row.position ?? "",
-      ]
-        .join(" ")
-        .toLowerCase();
-
-      return haystack.includes(keyword);
+    const candidates = rows.filter((row) => {
+      const effectiveStatusFilter = statusFilter === "default" ? "active" : statusFilter;
+      if (effectiveStatusFilter !== "all" && row.status !== effectiveStatusFilter) return false;
+      if (workspaceFilter !== "all" && row.employer !== workspaceFilter) return false;
+      if (departmentFilter !== "all" && row.department !== departmentFilter) return false;
+      if (positionFilter !== "all" && row.position !== positionFilter) return false;
+      return true;
     });
-  }, [rows, search, statusFilter, workspaceFilter]);
+    const ranked = rankComboboxOptions(candidates.map((row) => ({ ...row, label: [row.fullName,row.employee?.jobTitle,row.department,row.position,row.employer,row.employeeNumber].filter(Boolean).join(" ") })), search);
+    if (search.trim()) return ranked;
+    const field = (row: EmployeeRow) => { switch (sortKey) { case "department": return row.department ?? ""; case "position": return row.position ?? ""; case "startDate": return row.employee?.startDate ?? ""; case "status": return row.status; default: return row.fullName; } };
+    return ranked.sort((a,b) => (sortDesc ? -1 : 1) * field(a).localeCompare(field(b)));
+  }, [rows,search,statusFilter,workspaceFilter,departmentFilter,positionFilter,sortKey,sortDesc]);
+  const { pageCount: totalPages, rows: pagedRows, first: firstRow, last: lastRow } = employeePage(filteredRows,page,pageSize);
+  const adjacentPhotoPaths = useMemo(() => {
+    const paths: string[] = [];
+    for (const adjacentPage of [page + 1, page - 1]) {
+      if (adjacentPage < 1 || adjacentPage > totalPages) continue;
+      const start = (adjacentPage - 1) * pageSize;
+      for (const row of filteredRows.slice(start, start + pageSize)) {
+        if (row.employee?.profilePhotoPath) paths.push(row.employee.profilePhotoPath);
+      }
+    }
+    return paths;
+  }, [filteredRows, page, pageSize, totalPages]);
+  useEffect(() => preloadEmployeePhotos(adjacentPhotoPaths), [adjacentPhotoPaths]);
+  useEffect(() => { if (page > totalPages) setPage(totalPages); }, [page,totalPages]);
+  const filterSignature = JSON.stringify([search,statusFilter,workspaceFilter,departmentFilter,positionFilter,pageSize]);
+  const previousFilterSignature = useRef(filterSignature);
+  useEffect(() => { if (previousFilterSignature.current !== filterSignature) { previousFilterSignature.current = filterSignature; setPage(1); } }, [filterSignature]);
+  const distinct = (key: "department" | "position") => [...new Set(employees.map((employee) => employee[key]?.trim()).filter((value): value is string => Boolean(value)))].sort();
+  const directoryFilters = { search,statusFilter:statusFilter === "default" ? "active" : statusFilter,workspaceFilter,department:departmentFilter,position:positionFilter,view,page,pageSize };
+  const sortable = (key: typeof sortKey, label: string) => <button type="button" onClick={() => { setSortDesc(sortKey === key && !sortDesc); setSortKey(key); }} className="inline-flex items-center gap-1.5 hover:text-brand-700">{label}{sortKey === key ? sortDesc ? <ArrowDown className="h-3 w-3 text-slate-400"/> : <ArrowUp className="h-3 w-3 text-slate-400"/> : <ChevronsUpDown className="h-3 w-3 text-slate-400"/>}</button>;
 
   const handleOpenAdd = () => {
     setModalMode("add");
@@ -258,10 +278,11 @@ export default function EmployeesPage() {
     setModalOpen(true);
   };
 
-  const handleOpenEdit = (emp: Employee) => {
-    setModalMode("edit");
-    setEditing(emp);
-    setModalOpen(true);
+  const handleOpenEdit = async (emp: Employee) => {
+    try {
+      const full = await getEmployeeProfile(emp.id, hrScope ?? "ITC");
+      setModalMode("edit"); setEditing(full); setModalOpen(true);
+    } catch (error) { toast.error("Could not open employee", error instanceof Error ? error.message : "Please try again."); }
   };
 
   const handleOpenRegister = (name: string) => {
@@ -275,6 +296,7 @@ export default function EmployeesPage() {
       fullName: name,
       department: null,
       position: null,
+      jobTitle: null, birthDate: null, phone: null, email: null, address: null, employmentType: null, startDate: null,
       employmentStatus: "active",
       isDeleted: false,
       deletedAt: null,
@@ -332,7 +354,7 @@ export default function EmployeesPage() {
   const columns: Column<EmployeeRow>[] = [
     {
       key: "employee",
-      header: "Employee",
+      header: sortable("name", "Name"),
       className: "w-[22%] align-top",
       headerClassName: "w-[22%]",
       render: (row) => (
@@ -344,173 +366,68 @@ export default function EmployeesPage() {
         </div>
       ),
     },
-    {
-      key: "company",
-      header: "Company",
-      className: "w-[10%] align-top",
-      headerClassName: "w-[10%]",
-      render: (row) => row.employer ? <span className="text-sm font-medium text-slate-700">{row.employer}</span> : <CompanyBadge workspace={row.workspace} />,
-    },
+    { key: "department", header: sortable("department", "Department"), render: (row) => row.department ?? "" },
     {
       key: "position",
-      header: "Position",
-      className: "w-[20%] align-top",
-      headerClassName: "w-[20%]",
+      header: sortable("position", "Position"),
+      className: "w-[21%] align-top",
+      headerClassName: "w-[21%]",
       render: (row) => (
         <span className="block break-words text-sm leading-snug text-slate-700" title={displayOptionalValue(row.position)}>
           {displayOptionalValue(row.position)}
         </span>
       ),
     },
+    { key: "startDate", header: sortable("startDate", "Start Date"), render: (row) => row.employee?.startDate ? new Date(row.employee.startDate + "T12:00:00").toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "" },
     {
       key: "status",
-      header: "Status",
-      className: "w-[10%] align-top",
-      headerClassName: "w-[10%]",
+      header: sortable("status", "Status"),
+      className: "w-[8%] align-top",
+      headerClassName: "w-[8%]",
       render: (row) => <RowStatusBadge status={row.status} />,
     },
     {
-      key: "lates",
-      header: "Lates",
-      align: "right",
-      className: "w-[6%] align-top",
-      headerClassName: "w-[6%]",
-      render: (row) => (
-        <span className="font-semibold text-slate-900">
-          {formatCount(row.latesCount)}
-        </span>
-      ),
-    },
-    {
-      key: "absences",
-      header: "Absences",
-      align: "right",
-      className: "w-[6%] align-top",
-      headerClassName: "w-[6%]",
-      render: (row) => formatCount(row.absenceCount),
-    },
-    {
-      key: "exemptions",
-      header: "Exemptions",
-      align: "right",
-      className: "w-[7%] align-top",
-      headerClassName: "w-[7%]",
-      render: (row) => formatCount(row.lateExemptionsCount),
-    },
-    {
-      key: "undertime",
-      header: "Undertime",
-      align: "right",
-      className: "w-[7%] align-top",
-      headerClassName: "w-[7%]",
-      render: (row) => formatCount(row.undertimeCount),
-    },
-    {
       key: "actions",
-      header: "Actions",
+      header: <span className="sr-only">Actions</span>,
       align: "right",
-      className: "w-[12%] align-top",
-      headerClassName: "w-[12%]",
-      render: (row) => {
-        if (readOnly) return <span className="text-sm text-slate-500">View only</span>;
-        if (!row.employee) {
-          return (
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              leftIcon={<UserPlus className="w-3.5 h-3.5" />}
-              onClick={(e) => {
-                e.preventDefault();
-                handleOpenRegister(row.fullName);
-              }}
-            >
-              Register
-            </Button>
-          );
-        }
-
-        return (
-          <div className="flex flex-wrap items-center justify-end gap-2">
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              leftIcon={<Pencil className="w-3.5 h-3.5" />}
-              onClick={(e) => {
-                e.preventDefault();
-                handleOpenEdit(row.employee!);
-              }}
-            >
-              Edit
-            </Button>
-            {row.status === "active" ? (
-              <Button
-                type="button"
-                variant="danger"
-                size="sm"
-                leftIcon={<Power className="w-3.5 h-3.5" />}
-                onClick={(e) => {
-                  e.preventDefault();
-                  setConfirmState({
-                    kind: "deactivate",
-                    id: row.employee!.id,
-                    name: row.employee!.fullName,
-                  });
-                }}
-              >
-                Deactivate
-              </Button>
-            ) : (
-              <Button
-                type="button"
-                variant="success"
-                size="sm"
-                leftIcon={<RefreshCw className="w-3.5 h-3.5" />}
-                onClick={(e) => {
-                  e.preventDefault();
-                  setConfirmState({
-                    kind: "restore",
-                    id: row.employee!.id,
-                    name: row.employee!.fullName,
-                  });
-                }}
-              >
-                Restore
-              </Button>
-            )}
-          </div>
-        );
-      },
+      className: "w-[5%] align-top",
+      headerClassName: "w-[5%]",
+      render: (row) => <RowActionMenu
+        label={"Actions for " + row.fullName}
+        items={[
+          {
+            label: "View Profile",
+            icon: <UserRound className="h-4 w-4"/>,
+            onSelect: () => { if (row.employee) navigate("/employees/" + row.employee.id, { state: { directoryFilters } }); },
+          },
+          ...(!readOnly && row.employee ? [
+            {
+              label: "Edit Employee",
+              icon: <Pencil className="h-4 w-4"/>,
+              onSelect: () => handleOpenEdit(row.employee!),
+            },
+            {
+              label: row.status === "active" ? "Deactivate Employee" : "Restore Employee",
+              icon: <UserRoundX className="h-4 w-4"/>,
+              onSelect: () => setConfirmState({
+                kind: row.status === "active" ? "deactivate" : "restore",
+                id: row.employee!.id,
+                name: row.employee!.fullName,
+              }),
+            },
+          ] : !readOnly ? [{
+            label: "Register Employee",
+            icon: <UserPlus className="h-4 w-4"/>,
+            onSelect: () => handleOpenRegister(row.fullName),
+          }] : []),
+        ]}
+      />,
     },
   ];
 
   return (
-    <div className="space-y-6">
-      <PageHeader
-        title={hrScope === "MAIN" ? "Main Office Employee Directory" : "Employee Directory"}
-        description={readOnly ? `View the ${hrScope === "MAIN" ? "MAIN Office" : "ITC Plant"} employee list and attendance summary.` : `Manage employees assigned to ${hrScope === "MAIN" ? "MAIN Office" : "ITC Plant"}. Attendance history is preserved when employees are deactivated.`}
-        actions={
-          <>
-            <Button
-              variant="secondary"
-              leftIcon={<RefreshCw className="w-4 h-4" />}
-              onClick={() => void refresh()}
-              disabled={loading}
-            >
-              Refresh
-            </Button>
-            {!readOnly && <Button
-              variant="primary"
-              leftIcon={<UserPlus className="w-4 h-4" />}
-              onClick={handleOpenAdd}
-            >
-              Add Employee
-            </Button>}
-            {readOnly && <span className="inline-flex h-10 items-center rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm font-medium text-slate-600">Read-only access</span>}
-          </>
-        }
-      />
+    <div className="employee-page mx-auto w-full max-w-[1540px] space-y-5">
+      <div className="employee-heading-enter"><PageHeader title="Employees" description={`People and employment details for ${hrScope === "MAIN" ? "Main Office" : "ITC Plant"}.`} actions={<><Button size="sm" variant="secondary" leftIcon={<RefreshCw className="h-3.5 w-3.5" />} onClick={() => void refresh()} disabled={loading} className="h-[31px] rounded-md px-2.5 text-[11px]">Refresh</Button>{!readOnly&&<Button size="sm" variant="primary" leftIcon={<Plus className="h-3.5 w-3.5"/>} onClick={handleOpenAdd} className="h-[31px] rounded-md px-2.5 text-[11px]">Add Employee</Button>}{readOnly&&<span className="inline-flex h-[31px] items-center rounded-md border border-slate-200 bg-slate-50 px-2.5 text-xs font-medium text-slate-600">Read-only</span>}</>} /></div>
 
       {error && (
         <AlertMessage
@@ -520,121 +437,47 @@ export default function EmployeesPage() {
         />
       )}
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <StatCard
-          label={hrScope === "MAIN" ? "Total Main Employees" : "Total Active Employees"}
-          value={activeEmployeeCount}
-          icon={Users}
-          tone="brand"
-          accent
-          hint={hrScope === "MAIN" ? "Main Office" : "ITC Plant"}
-        />
-        <StatCard
-          label={hrScope === "MAIN" ? "WATTS APP" : "APP Employees"}
-          value={appActiveCount}
-          icon={Building2}
-          tone="brand"
-          accent
-          hint="Production"
-        />
-        <StatCard
-          label={hrScope === "MAIN" ? "M2B" : "WAIS Employees"}
-          value={waisActiveCount}
-          icon={Building2}
-          tone="info"
-          accent
-          hint="Admin"
-        />
-        <StatCard
-          label="Inactive Employees"
-          value={inactiveEmployeeCount}
-          icon={UserMinus}
-          tone="neutral"
-          accent
-          hint="Deleted records"
-        />
+      <div className={`employee-distribution mb-1 ${distributionHidden ? "is-hidden" : ""}`}>
+        <div className="employee-distribution-track">
+          <div className="employee-distribution-segments">
+          {[
+            { label: hrScope === "MAIN" ? "WATTS APP" : "APP", count: appActiveCount, tone: "bg-brand-700", filter: hrScope === "MAIN" ? "WATTS APP" : "APP" },
+            { label: hrScope === "MAIN" ? "M2B" : "WAIS", count: waisActiveCount, tone: "bg-sky-500", filter: hrScope === "MAIN" ? "M2B" : "WAIS" },
+            { label: "Inactive", count: inactiveEmployeeCount, tone: "bg-slate-400", filter: "inactive" },
+          ].map((segment, index) => <div key={segment.label} className={`employee-distribution-segment segment-${index+1}`} style={{flexGrow: segment.count || (totalHeadcount === 0 ? 1 : 0), flexBasis: 0}}>
+            <button type="button" title={`${segment.label}: ${segment.count} employees`} aria-label={`Filter ${segment.label}: ${segment.count} employees`} onClick={() => { setStatusFilter(segment.filter === "inactive" ? "inactive" : "active"); setWorkspaceFilter(segment.filter === "inactive" ? "all" : segment.filter as WorkspaceFilter); }} className={`employee-distribution-box ${segment.tone}`}>{segment.count ? `${Math.round(segment.count / totalHeadcount * 100)}%` : ""}</button>
+            <button type="button" title={`${segment.label}: ${segment.count} employees`} onClick={() => { setStatusFilter(segment.filter === "inactive" ? "inactive" : "active"); setWorkspaceFilter(segment.filter === "inactive" ? "all" : segment.filter as WorkspaceFilter); }} className="employee-distribution-label">{segment.label === "WATTS APP" ? "APP" : segment.label}</button>
+          </div>)}
+          </div><div className="employee-distribution-headcount"><button type="button" onClick={() => { setStatusFilter("all"); setWorkspaceFilter("all"); }} className="employee-distribution-headcount-box">{totalHeadcount}</button><span className="employee-distribution-label">Headcount</span></div>
+        </div>
       </div>
 
-      <Card padded={false}>
-        <div className="flex flex-col gap-3 border-b border-slate-200 px-5 py-4 lg:flex-row lg:items-center lg:justify-between">
-          <div className="min-w-0">
-            <h2 className="text-base font-semibold text-slate-900">
-              Master List
-            </h2>
-            <p className="mt-0.5 text-sm text-slate-500">
-              {readOnly ? "Read-only employee directory. Use All or Active to adjust the visible master list." : "Showing employees across all companies. Counts reflect uploaded attendance and manual entries."}
-            </p>
-          </div>
-
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-            <div className="w-full sm:w-40">
-              <Select
-                aria-label="Company filter"
-                value={workspaceFilter}
-                onChange={(e) =>
-                  setWorkspaceFilter(e.target.value as WorkspaceFilter)
-                }
-              >
-                <option value="all">All</option>
-                {hrScope === "MAIN" ? <><option value="WATTS APP">WATTS APP</option><option value="M2B">M2B</option></> : <><option value="APP">APP</option><option value="WAIS">WAIS</option></>}
-              </Select>
-            </div>
-
-            <div className="w-full sm:w-40">
-              <Select
-                aria-label="Status filter"
-                value={statusFilter}
-                onChange={(e) =>
-                  setStatusFilter(e.target.value as StatusFilter)
-                }
-              >
-                <option value="active">Active</option>
-                <option value="inactive">Inactive</option>
-                <option value="all">All</option>
-              </Select>
-            </div>
-
-            <div className="w-full sm:w-64">
-              <Input
-                type="search"
-                placeholder="Search name, company, dept..."
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                leftIcon={<Search className="w-4 h-4" />}
-              />
-            </div>
-          </div>
+      <Card padded={false} className="overflow-visible" onClickCapture={() => setRowEntrance(false)} onChangeCapture={() => setRowEntrance(false)}>
+        <div className="employee-toolbar flex flex-wrap items-center gap-2 px-5 pb-4 pt-5 xl:flex-nowrap">
+          <div className="employee-toolbar-search"><Input type="search" aria-label="Search employee" placeholder="Search employee" value={search} onChange={(e) => setSearch(e.target.value)} leftIcon={<Search className="h-3.5 w-3.5" />} className="h-8 rounded-md text-xs" /></div>
+          <Select aria-label="Company filter" value={workspaceFilter} onChange={(e) => setWorkspaceFilter(e.target.value as WorkspaceFilter)} wrapperClassName="employee-toolbar-select-wrapper" className="employee-toolbar-select" centerChevron><option value="all">All companies</option>{hrScope === "MAIN" ? <><option value="WATTS APP">WATTS APP</option><option value="M2B">M2B</option></> : <><option value="APP">APP</option><option value="WAIS">WAIS</option></>}</Select>
+          <Select aria-label="Department filter" value={departmentFilter} onChange={(e) => setDepartmentFilter(e.target.value)} wrapperClassName="employee-toolbar-select-wrapper" className="employee-toolbar-select" centerChevron><option value="all">All departments</option>{distinct("department").map((value)=><option key={value}>{value}</option>)}</Select>
+          <Select aria-label="Position filter" value={positionFilter} onChange={(e) => setPositionFilter(e.target.value)} wrapperClassName="employee-toolbar-select-wrapper" className="employee-toolbar-select" centerChevron><option value="all">All positions</option>{distinct("position").map((value)=><option key={value}>{value}</option>)}</Select>
+          <Select aria-label="Status filter" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as StatusFilterSelection)} wrapperClassName="employee-toolbar-select-wrapper" className="employee-toolbar-select" centerChevron><option value="default">Status</option><option value="active">Active</option><option value="inactive">Inactive</option><option value="all">All statuses</option></Select>
+          {(search || workspaceFilter !== "all" || departmentFilter !== "all" || statusFilter !== "default" || positionFilter !== "all") && <button type="button" onClick={() => { setSearch(""); setWorkspaceFilter("all"); setDepartmentFilter("all"); setStatusFilter("default"); setPositionFilter("all"); }} className="shrink-0 text-[11px] font-medium text-brand-700 hover:underline">Clear</button>}
+          <div className="employee-view-toggle ml-auto inline-flex shrink-0 rounded-md border border-slate-200 p-0.5"><button type="button" aria-label="List view" aria-pressed={view==="list"} onClick={()=>setView("list")} className={`flex h-7 w-8 items-center justify-center rounded transition-colors ${view==="list"?"bg-brand-700 text-on-brand":"bg-transparent text-slate-500 hover:bg-slate-50 dark:hover:bg-slate-100"}`}><List className="h-3.5 w-3.5"/></button><button type="button" aria-label="Grid view" aria-pressed={view==="grid"} onClick={()=>setView("grid")} className={`flex h-7 w-8 items-center justify-center rounded transition-colors ${view==="grid"?"bg-brand-700 text-on-brand":"bg-transparent text-slate-500 hover:bg-slate-50 dark:hover:bg-slate-100"}`}><LayoutGrid className="h-3.5 w-3.5"/></button></div>
         </div>
 
-        {loading && employees.length === 0 ? (
-          <SkeletonTable rows={6} columns={5} />
+        {loading && employees.length === 0 ? <SkeletonTable rows={6} columns={6} /> : view === "list" ? (
+          <div className="employee-table-enter"><DataTable columns={columns} rows={pagedRows} rowKey={(row) => row.id} dense rowEntrance={rowEntrance} className="employee-directory-table" emptyTitle="No employee found" emptyDescription="Try adjusting your search or filters." emptyIcon={<Users className="h-6 w-6" />} /></div>
         ) : (
-          <DataTable
-            columns={columns}
-            rows={filteredRows}
-            rowKey={(row) => row.id}
-            emptyTitle="No employee found"
-            emptyDescription={
-              search
-                ? "Try adjusting your search or filters."
-                : statusFilter === "inactive"
-                ? "No deactivated employees yet."
-                : workspaceFilter !== "all"
-                ? `No employees in ${workspaceFilter} for the selected status.`
-                : "Add your first employee to get started."
-            }
-            emptyIcon={
-              statusFilter === "inactive" ? (
-                <UserMinus className="w-6 h-6" />
-              ) : search ? (
-                <AlertCircle className="w-6 h-6" />
-              ) : (
-                <Users className="w-6 h-6" />
-              )
-            }
-          />
+          <div className="grid gap-3 p-4 sm:grid-cols-2 xl:grid-cols-3">
+            {pagedRows.map((row) => <div key={row.id} className="rounded-xl border border-slate-200 p-4 transition-colors hover:bg-slate-50"><div className="flex items-start justify-between"><div className="flex items-center gap-3"><EmployeeAvatar employeeId={row.employee?.id} name={row.fullName} profilePhotoPath={row.employee?.profilePhotoPath} /><div><h3 className="font-semibold text-slate-900">{row.fullName}</h3></div></div>{columns.find((column) => column.key === "actions")?.render(row, 0)}</div><p className="mt-3 text-xs text-slate-500">{row.department ?? ""}</p><p className="text-xs text-slate-500">{row.position ?? ""}</p><div className="mt-3"><RowStatusBadge status={row.status} /></div></div>)}
+            {pagedRows.length === 0 && <p className="col-span-full py-10 text-center text-sm text-slate-500">No employee found. Try adjusting your filters.</p>}
+          </div>
         )}
+        <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 text-xs text-slate-500">
+          <div className="flex items-center gap-3"><span>Showing {firstRow}–{lastRow} of {filteredRows.length}</span><label className="flex items-center gap-1.5">Rows <select aria-label="Employees per page" value={pageSize} onChange={(event) => setPageSize(Number(event.target.value))} className="rounded-md border border-slate-200 bg-white px-2 py-1 text-slate-700"><option>10</option><option>25</option><option>50</option></select></label></div>
+          <div className="flex items-center gap-1"><button aria-label="Previous page" type="button" disabled={page <= 1} onClick={() => setPage(page-1)} className="flex h-7 w-7 items-center justify-center rounded-full border border-slate-200 hover:border-brand-400 disabled:opacity-40"><ChevronLeft className="h-3.5 w-3.5"/></button>{Array.from({length:totalPages},(_,index)=>index+1).filter((number)=>totalPages<=7||number===1||number===totalPages||Math.abs(number-page)<=1).map((number)=><button key={number} type="button" aria-current={page===number ? "page" : undefined} onClick={()=>setPage(number)} className={`h-7 min-w-7 rounded-full border px-2 ${page===number ? "border-brand-600 text-brand-700" : "border-transparent hover:border-slate-300"}`}>{number}</button>)}<button aria-label="Next page" type="button" disabled={page >= totalPages} onClick={() => setPage(page+1)} className="flex h-7 w-7 items-center justify-center rounded-full border border-slate-200 hover:border-brand-400 disabled:opacity-40"><ChevronRight className="h-3.5 w-3.5"/></button></div>
+        </div>
       </Card>
+
+
 
       {!readOnly && <EmployeeFormModal
         open={modalOpen}

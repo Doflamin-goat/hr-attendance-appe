@@ -1,4 +1,5 @@
 import { forwardRef, type InputHTMLAttributes, type ReactNode } from "react";
+import { FieldLabel } from "./FieldLabel";
 
 type Props = InputHTMLAttributes<HTMLInputElement> & {
   label?: string;
@@ -18,12 +19,7 @@ export const Input = forwardRef<HTMLInputElement, Props>(function Input(
   return (
     <div className="w-full">
       {label && (
-        <label
-          htmlFor={inputId}
-          className="block text-sm font-medium text-slate-700 mb-1.5"
-        >
-          {label}
-        </label>
+        <FieldLabel htmlFor={inputId} required={rest.required} className="mb-1.5">{label.replace(/\s*(?:\*|\((?:optional|required)\))$/i, "")}</FieldLabel>
       )}
 
       <div className="relative">
@@ -37,12 +33,12 @@ export const Input = forwardRef<HTMLInputElement, Props>(function Input(
           ref={ref}
           id={inputId}
           {...rest}
-          className={`w-full h-10 rounded-lg border bg-white text-sm text-slate-800 placeholder:text-slate-400 outline-none transition focus:ring-2 focus:ring-offset-0 ${
+          className={`w-full h-10 rounded-lg border bg-white text-sm text-slate-800 placeholder:text-slate-400 outline-none transition focus:ring-2 focus:ring-offset-0 dark:border-border-strong dark:bg-surface dark:placeholder:text-slate-500 ${
             leftIcon ? "pl-9" : "pl-3"
           } ${rightIcon ? "pr-9" : "pr-3"} ${
             hasError
-              ? "border-danger-600 focus:border-danger-600 focus:ring-danger-100"
-              : "border-slate-300 focus:border-brand-500 focus:ring-brand-100"
+              ? "border-danger-600 focus:border-danger-600 focus:ring-danger-100 dark:focus:ring-danger-900"
+              : "border-slate-300 focus:border-brand-500 focus:ring-brand-100 dark:focus:ring-brand-900"
           } ${className}`}
         />
 

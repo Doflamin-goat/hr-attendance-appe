@@ -3,11 +3,13 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
 import type { Session, User } from "@supabase/supabase-js";
 import { supabase, supabaseConfigError } from "../lib/supabase";
+import { clearEmployeePhotoCache } from "../services/employeeService";
 
 type Workspace = "APP" | "WAIS";
 export type HrScope = "ITC" | "MAIN";
@@ -39,6 +41,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [hrScope, setHrScope] = useState<HrScope | null>(null);
   const [role, setRole] = useState<AppRole | null>(null);
   const [email, setEmail] = useState<string | null>(null);
+  const photoCacheScope = useRef<string | null>(null);
+
+  useEffect(() => {
+    const scope = user && workspace ? `${user.id}:${workspace}:${hrScope ?? ""}` : null;
+    if (photoCacheScope.current === scope) return;
+    const hadAuthorizedScope = photoCacheScope.current !== null;
+    photoCacheScope.current = scope;
+    if (hadAuthorizedScope) clearEmployeePhotoCache();
+  }, [user, workspace, hrScope]);
 
   async function loadProfile(authUser: User | null) {
     if (!authUser || !supabase) {

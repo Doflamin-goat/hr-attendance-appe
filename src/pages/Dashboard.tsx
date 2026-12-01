@@ -1,10 +1,12 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { useAttendance } from "../context/AttendanceContext";
 import { useEmployees } from "../context/EmployeesContext";
 import { useAuth } from "../context/AuthContext";
+import { activeSuspensionCount as loadActiveSuspensionCount } from "../services/suspensionService";
+import { millisecondsUntilManilaMidnight } from "../utils/newFeatureBadges";
 import { normalizeEmployeeName } from "../services/employeeService";
-import { sortUploadedAttendanceFiles } from "../utils/attendanceForms";
+import { filterUploadedHistory, paginateUploadedHistory, sortUploadedHistory } from "../utils/fileHistory";
 import { ServiceModal } from "../components/ServiceModal";
 import { EmployeeAvatar } from "../components/employees/EmployeeAvatar";
 import DragDropUpload, {
@@ -29,6 +31,7 @@ import {
   UserSearch,
   Users,
   UserX,
+  UserRoundX,
   X,
 } from "lucide-react";
 import {
@@ -72,15 +75,12 @@ type ConfirmState =
 type UploadedFileRow = {
   id: string;
   fileName: string;
+  uploadedAt: string;
   uploadedDate: string;
   uploadedTime: string;
   lates: number;
   undertime: number;
-  attendanceRange: string;
-  matched: number;
-  unmatched: number;
   generated: number;
-  status: string;
 };
 
 export function Dashboard() {
@@ -123,6 +123,15 @@ export function Dashboard() {
   const [showRepeatedLatesModal, setShowRepeatedLatesModal] = useState(false);
   const [showPendingMemoModal, setShowPendingMemoModal] = useState(false);
   const [metricView, setMetricView] = useState<"employees" | "lates" | "absences" | null>(null);
+  const [activeSuspensionCount, setActiveSuspensionCount] = useState<number | null>(null);
+  const [suspensionToday, setSuspensionToday] = useState(() => new Date());
+  useEffect(() => { if (!isHr) return; let active = true; loadActiveSuspensionCount().then(count => { if (active) setActiveSuspensionCount(count); }).catch(() => { /* Migration may not be applied yet. */ }); return () => { active = false; }; }, [isHr, suspensionToday]);
+  useEffect(() => { const timer = window.setTimeout(() => setSuspensionToday(new Date()), millisecondsUntilManilaMidnight(suspensionToday)); return () => window.clearTimeout(timer); }, [suspensionToday]);
+  const [showFileHistory, setShowFileHistory] = useState(false);
+  const [historySearch, setHistorySearch] = useState("");
+  const [historyYear, setHistoryYear] = useState("all");
+  const [historyMonth, setHistoryMonth] = useState("all");
+  const [historyPage, setHistoryPage] = useState(1);
   const interactiveAdminMetrics = role === "Admin" && hrScope === "ITC";
 
   const mainDayRecords = useMemo(() => selectedDayScope === "all" ? [] : mainDailyAttendance.filter((record) => record.workDate === selectedDayScope), [mainDailyAttendance, selectedDayScope]);
@@ -198,39 +207,22 @@ export function Dashboard() {
   }, [employees, lateRecords, absences]);
 
   const uploadedRows = useMemo<UploadedFileRow[]>(
-    () =>
-      sortUploadedAttendanceFiles(uploadedFiles.map((file) => ({
-        ...file,
-        attendanceDates: [
-          ...mainDailyAttendance.filter((record) => record.sourceFileId === file.id).map((record) => record.workDate),
-          ...file.lateRecords.map((record) => record.date),
-          ...file.generatedUndertimes.map((record) => record.date),
-        ],
-      }))).map((file) => {
-        const daily = mainDailyAttendance.filter((record) => record.sourceFileId === file.id);
-        const dates = [...new Set(daily.map((record) => record.workDate))].sort();
-        return ({
-        id: file.id,
-        fileName: file.fileName,
-        uploadedDate: new Date(file.uploadedAt).toLocaleDateString("en-US", {
-          year: "numeric",
-          month: "short",
-          day: "2-digit",
-        }),
-        uploadedTime: new Date(file.uploadedAt).toLocaleTimeString("en-US", {
-          hour: "2-digit",
-          minute: "2-digit",
-        }),
-        lates: file.lateRecords.length,
-        undertime: file.generatedUndertimes.length,
-        attendanceRange: dates.length === 0 ? "" : dates.length === 1 ? dates[0] : `${dates[0]} – ${dates[dates.length - 1]}`,
-        matched: daily.filter((record) => record.employeeId).length,
-        unmatched: daily.filter((record) => !record.employeeId).length,
+    () => sortUploadedHistory(uploadedFiles.map((file) => {
+      const daily = mainDailyAttendance.filter((record) => record.sourceFileId === file.id);
+      return { id: file.id, fileName: file.fileName, uploadedAt: file.uploadedAt,
+        uploadedDate: new Date(file.uploadedAt).toLocaleDateString("en-US", { year: "numeric", month: "short", day: "2-digit" }),
+        uploadedTime: new Date(file.uploadedAt).toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit" }),
+        lates: file.lateRecords.length, undertime: file.generatedUndertimes.length,
         generated: daily.length + file.lateRecords.length + file.generatedUndertimes.length,
-        status: daily.some((record) => !record.employeeId) ? "Needs Review" : "Processed",
-      });}),
-    [uploadedFiles, mainDailyAttendance]
+        status: daily.some((record) => !record.employeeId) ? "Needs Review" : "Processed" };
+    })), [uploadedFiles, mainDailyAttendance]
   );
+  const historyYears = useMemo(() => [...new Set(uploadedRows.map((file) => { const d = new Date(file.uploadedAt); return Number.isFinite(d.getTime()) ? String(d.getFullYear()) : ""; }).filter(Boolean))].sort((a,b) => b.localeCompare(a)), [uploadedRows]);
+  const historyMonths = useMemo(() => [...new Set(uploadedRows.flatMap((file) => { const d = new Date(file.uploadedAt); if (!Number.isFinite(d.getTime()) || (historyYear !== "all" && String(d.getFullYear()) !== historyYear)) return []; return [String(d.getFullYear()) + "-" + String(d.getMonth()+1).padStart(2,"0")]; }))].sort((a,b) => b.localeCompare(a)), [uploadedRows, historyYear]);
+  const filteredUploadedRows = useMemo(() => filterUploadedHistory(uploadedRows, historySearch, historyYear, historyMonth), [uploadedRows, historySearch, historyYear, historyMonth]);
+  const historyPageCount = Math.max(1, Math.ceil(filteredUploadedRows.length / 10));
+  const visibleHistoryPage = Math.min(historyPage, historyPageCount);
+  const pagedUploadedRows = useMemo(() => paginateUploadedHistory(filteredUploadedRows, visibleHistoryPage, 10), [filteredUploadedRows, visibleHistoryPage]);
 
   const handleResetFilters = () => {
     setSelectedMonthScope("all");
@@ -312,22 +304,6 @@ export function Dashboard() {
       });
     }
 
-    if (repeatedLateOffenders.length > 0) {
-      items.push({
-        id: "repeated-lates",
-        tone: "warning",
-        icon: AlertTriangle,
-        title: `${repeatedLateOffenders.length} employee${
-          repeatedLateOffenders.length === 1 ? "" : "s"
-        } with repeated lates`,
-        description: "Three or more late arrivals in the selected scope.",
-        cta: {
-          label: "View lates",
-          onClick: () => setShowRepeatedLatesModal(true),
-        },
-      });
-    }
-
     if (absences.length > 0) {
       items.push({
         id: "absences",
@@ -360,7 +336,6 @@ export function Dashboard() {
     absences.length,
     memoAlerts.length,
     navigate,
-    repeatedLateOffenders.length,
     unreadMemoCount,
     unregisteredEmployeeNames.length,
   ]);
@@ -389,7 +364,7 @@ export function Dashboard() {
       description: "Import a daily biometric Excel file.",
       icon: UploadCloud,
       tone: "brand" as const,
-      onClick: () => uploadRef.current?.open(),
+      onClick: undefined,
     },
     {
       label: "Add Employee",
@@ -430,95 +405,35 @@ export function Dashboard() {
   };
 
   const uploadedColumns: Column<UploadedFileRow>[] = [
-    // Legacy File History sequence retained for source-level compatibility: min-w-[190px] inline-flex uploadedDate text-slate-400 uploadedTime.
     {
       key: "fileName",
       header: "File Name",
-      className: "w-[27%] align-top",
-      headerClassName: "w-[27%]",
+      className: "w-[34%] align-top",
+      headerClassName: "w-[34%]",
       render: (row) => isHr ? (
         <div className="flex min-w-0 items-start gap-2.5">
-          <div className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-md border border-brand-100 bg-brand-50 text-brand-700">
-            <FileSpreadsheet className="h-4 w-4" />
-          </div>
-          <span className="min-w-0 break-words font-medium leading-snug text-slate-900" title={row.fileName}>
-            {row.fileName}
-          </span>
+          <div className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-md border border-brand-100 bg-brand-50 text-brand-700"><FileSpreadsheet className="h-4 w-4" /></div>
+          <span className="min-w-0 break-words font-medium leading-snug text-slate-900" title={row.fileName}>{row.fileName}</span>
         </div>
       ) : <span className="text-sm text-slate-500">View only</span>,
     },
     {
-      key: "uploaded",
-      header: "Uploaded",
-      className: "w-[14%] align-top whitespace-normal",
-      headerClassName: "w-[14%] whitespace-normal",
-      render: (row) => (
-        <span className="inline-flex items-baseline gap-2 whitespace-nowrap text-sm"><span className="text-slate-600">{row.uploadedDate}</span><span className="text-xs text-slate-400">{row.uploadedTime}</span></span>
-      ),
+      key: "uploaded", header: "Uploaded", className: "w-[22%] align-top", headerClassName: "w-[22%]",
+      render: (row) => <span className="inline-flex items-baseline gap-2 whitespace-nowrap text-sm"><span className="text-slate-600">{row.uploadedDate}</span><span className="text-xs text-slate-400">{row.uploadedTime}</span></span>,
     },
+    { key: "generated", header: "Generated Records", align: "center", className: "w-[14%] align-top", headerClassName: "w-[14%]", render: (row) => row.generated || "" },
+    { key: "lates", header: "Lates", align: "center", className: "w-[9%] align-top", headerClassName: "w-[9%]", render: (row) => row.lates ? <span className="font-semibold text-slate-900">{row.lates}</span> : "" },
+    { key: "undertime", header: "Undertime", align: "center", className: "w-[11%] align-top", headerClassName: "w-[11%]", render: (row) => row.undertime ? <span className="font-semibold text-slate-900">{row.undertime}</span> : "" },
     {
-      key: "attendanceRange",
-      header: "Attendance Date",
-      className: "w-[14%] align-top",
-      headerClassName: "w-[14%]",
-      render: (row) => <span className="text-sm text-slate-600">{row.attendanceRange}</span>,
-    },
-    { key: "matched", header: "Matched", align: "center", className: "w-[7%] align-top", headerClassName: "w-[7%]", render: (row) => row.matched },
-    { key: "unmatched", header: "Unmatched", align: "center", className: "w-[8%] align-top", headerClassName: "w-[8%]", render: (row) => row.unmatched },
-    { key: "generated", header: "Generated Records", align: "center", className: "w-[10%] align-top", headerClassName: "w-[10%]", render: (row) => row.generated },
-    {
-      key: "lates",
-      header: "Lates",
-      align: "center",
-      className: "w-[5%] align-top",
-      headerClassName: "w-[5%]",
-      render: (row) => (
-        <span className="font-semibold text-slate-900">{row.lates}</span>
-      ),
-    },
-    {
-      key: "undertime",
-      header: "Undertime",
-      align: "center",
-      className: "w-[6%] align-top",
-      headerClassName: "w-[6%]",
-      render: (row) => (
-        <span className="font-semibold text-slate-900">{row.undertime}</span>
-      ),
-    },
-    {
-      key: "actions",
-      header: "Actions",
-      align: "right",
-      className: "w-[10%] align-top whitespace-nowrap",
-      headerClassName: "w-[10%] whitespace-nowrap",
-      render: (row) => (
-        <Button
-          variant="danger"
-          size="sm"
-          leftIcon={<Trash2 className="h-3.5 w-3.5" />}
-          onClick={() => {
-            const sourceLateIds = new Set(uploadedFiles.find((file) => file.id === row.id)?.lateRecords.map((record) => record.id) ?? []);
-            const linkedExemptionIds = allExemptions
-              .filter((record) => record.lateRecordId && sourceLateIds.has(record.lateRecordId))
-              .map((record) => record.id);
-            setTrashLinkedExemptions(false);
-            setConfirmState({
-              kind: "delete-file",
-              fileId: row.id,
-              fileName: row.fileName,
-              linkedExemptionIds,
-            });
-          }}
-        >
-          Delete
-        </Button>
-      ),
+      key: "actions", header: "Actions", align: "right", className: "w-[10%] align-top whitespace-nowrap", headerClassName: "w-[10%] whitespace-nowrap",
+      render: (row) => <Button variant="danger" size="sm" leftIcon={<Trash2 className="h-3.5 w-3.5" />} onClick={() => {
+        const sourceLateIds = new Set(uploadedFiles.find((file) => file.id === row.id)?.lateRecords.map((record) => record.id) ?? []);
+        const linkedExemptionIds = allExemptions.filter((record) => record.lateRecordId && sourceLateIds.has(record.lateRecordId)).map((record) => record.id);
+        setTrashLinkedExemptions(false);
+        setConfirmState({ kind: "delete-file", fileId: row.id, fileName: row.fileName, linkedExemptionIds });
+      }}>Delete</Button>,
     },
   ];
-  const visibleUploadedColumns = hrScope === "ITC"
-    ? uploadedColumns.filter((column) => !["attendanceRange", "matched", "unmatched"].includes(column.key))
-    : uploadedColumns;
 
   const scopeChip = (
     <div className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
@@ -609,7 +524,7 @@ export function Dashboard() {
               <button
                 key={action.label}
                 type="button"
-                onClick={action.onClick}
+                onClick={action.label === "Upload Attendance" ? () => uploadRef.current?.open() : action.onClick}
                 className="group relative flex items-start gap-3 rounded-xl border border-slate-200 bg-white p-4 text-left shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition-all duration-200 hover:-translate-y-0.5 hover:border-slate-300 hover:shadow-[0_8px_20px_rgba(15,23,42,0.08)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-1"
               >
                 <div
@@ -712,9 +627,11 @@ export function Dashboard() {
         title="Key Attendance Metrics"
         description="Headline figures for the current scope."
       >
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-3 lg:grid-cols-5">
           <StatCard
-            label="Total Employees"
+            size="sm"
+            className="h-full"
+            label="Employees"
             value={activeEmployeeCount}
             onClick={interactiveAdminMetrics ? () => setMetricView("employees") : undefined}
             icon={Users}
@@ -723,7 +640,9 @@ export function Dashboard() {
             hint="Active roster"
           />
           <StatCard
-            label="Late Records"
+            size="sm"
+            className="h-full"
+            label="Late"
             value={lateRecords.length}
             onClick={interactiveAdminMetrics ? () => setMetricView("lates") : undefined}
             icon={Clock}
@@ -732,6 +651,8 @@ export function Dashboard() {
             hint="In selected scope"
           />
           {(isHr || interactiveAdminMetrics) && <StatCard
+            size="sm"
+            className="h-full"
             label="Absences"
             value={absences.length}
             onClick={interactiveAdminMetrics ? () => setMetricView("absences") : undefined}
@@ -741,7 +662,9 @@ export function Dashboard() {
             hint="In selected scope"
           />}
           <StatCard
-            label="Memo Alerts"
+            size="sm"
+            className="h-full"
+            label="Memos"
             value={memoAlerts.length}
             onClick={isHr || interactiveAdminMetrics ? () => setShowPendingMemoModal(true) : undefined}
             icon={Bell}
@@ -751,6 +674,7 @@ export function Dashboard() {
               unreadMemoCount > 0 ? `${unreadMemoCount} unread` : "All reviewed"
             }
           />
+          {isHr && activeSuspensionCount !== null && <StatCard size="sm" className="h-full" label="Suspensions" value={activeSuspensionCount} onClick={() => navigate("/suspension?status=Active")} icon={UserRoundX} tone="brand" accent hint="Suspended today" />}
         </div>
       </DashboardSection>
 
@@ -811,50 +735,26 @@ export function Dashboard() {
         </div>
       </DashboardSection>
 
-      <DashboardSection
-        eyebrow="History"
-        title="Uploaded Attendance Files"
-        description="Manage individual imports or clear the full history."
-      >
-        <DashboardCard
-          icon={<FolderOpen className="h-4.5 w-4.5" />}
-          iconTone="neutral"
-          title="File History"
-          description="All attendance files imported into the system."
-          padded={false}
-          actions={
-            isHr && uploadedFiles.length > 0 && (
-              <Button
-                variant="danger"
-                size="sm"
-                leftIcon={<Trash2 className="h-3.5 w-3.5" />}
-                onClick={() => setConfirmState({ kind: "clear-all" })}
-              >
-                Clear All History
-              </Button>
-            )
-          }
-        >
-          {uploadedRows.length === 0 ? (
-            <div className="px-5 pb-5">
-              <EmptyState
-                icon={<FolderOpen className="h-6 w-6" />}
-                title="No uploaded attendance files yet"
-                description="Drop an Excel file in the Upload Attendance card above to get started."
-                bordered
-              />
-            </div>
-          ) : (
-            <DataTable
-              columns={visibleUploadedColumns}
-              rows={uploadedRows}
-              rowKey={(row) => row.id}
-              dense
-            />
-          )}
+      <DashboardSection eyebrow="History" title="Uploaded Attendance Files" description="Manage recent imports or open the complete upload history.">
+        <DashboardCard icon={<FolderOpen className="h-4.5 w-4.5" />} iconTone="neutral" title="File History" description="Attendance files sorted by upload time, newest first." padded={false}
+          actions={isHr && uploadedRows.length > 0 ? <Button variant="secondary" size="sm" onClick={() => { setHistorySearch(""); setHistoryYear("all"); setHistoryMonth("all"); setHistoryPage(1); setShowFileHistory(true); }}>View All History</Button> : undefined}>
+          {uploadedRows.length === 0 ? <div className="px-5 pb-5"><EmptyState icon={<FolderOpen className="h-6 w-6" />} title="No uploaded attendance files yet" description="Drop an Excel file in the Upload Attendance card above to get started." bordered /></div> : <><DataTable columns={uploadedColumns} rows={uploadedRows.slice(0, 5)} rowKey={(row) => row.id} dense /><p className="px-4 py-2 text-xs text-slate-500">Showing {Math.min(5, uploadedRows.length)} of {uploadedRows.length} uploaded files</p></>}
         </DashboardCard>
       </DashboardSection>
       </>}
+
+      {showFileHistory && <ServiceModal hideHeaderDivider title="Complete File History" subtitle={filteredUploadedRows.length + " matching file" + (filteredUploadedRows.length === 1 ? "" : "s")} onClose={() => setShowFileHistory(false)}>
+        <div className="space-y-3">
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_9rem_10rem]">
+            <label className="text-xs font-medium text-slate-600">Search filename<input type="search" value={historySearch} onChange={(e) => { setHistorySearch(e.target.value); setHistoryPage(1); }} placeholder="Search files" className="mt-1 h-9 w-full rounded-lg border border-border bg-surface px-3 text-sm font-normal text-slate-900 placeholder:text-slate-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500" /></label>
+            <label className="text-xs font-medium text-slate-600">Month<select value={historyMonth} onChange={(e) => { setHistoryMonth(e.target.value); setHistoryPage(1); }} className="mt-1 h-9 w-full rounded-lg border border-border bg-surface px-3 text-sm font-normal text-slate-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"><option value="all">All Months</option>{historyMonths.map((m) => <option key={m} value={m}>{formatMonthLabel(m)}</option>)}</select></label>
+            <label className="text-xs font-medium text-slate-600">Year<select value={historyYear} onChange={(e) => { setHistoryYear(e.target.value); setHistoryMonth("all"); setHistoryPage(1); }} className="mt-1 h-9 w-full rounded-lg border border-border bg-surface px-3 text-sm font-normal text-slate-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"><option value="all">All Years</option>{historyYears.map((y) => <option key={y} value={y}>{y}</option>)}</select></label>
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-2"><p className="text-sm font-normal text-slate-900">{filteredUploadedRows.length} matching records</p>{isHr && uploadedRows.length > 0 && <Button variant="danger" size="sm" leftIcon={<Trash2 className="h-3.5 w-3.5" />} onClick={() => setConfirmState({ kind: "clear-all" })}>Clear All History</Button>}</div>
+          <DataTable columns={uploadedColumns} rows={pagedUploadedRows} rowKey={(row) => row.id} dense emptyTitle="No matching files" emptyDescription="Try changing the filename, month, or year filters." />
+          {filteredUploadedRows.length > 0 && <div className="flex items-center justify-between gap-3 text-xs text-slate-500"><span>Page {visibleHistoryPage} of {historyPageCount}</span><div className="flex gap-2"><Button variant="secondary" size="sm" disabled={visibleHistoryPage <= 1} onClick={() => setHistoryPage(Math.max(1, visibleHistoryPage - 1))}>Previous</Button><Button variant="secondary" size="sm" disabled={visibleHistoryPage >= historyPageCount} onClick={() => setHistoryPage(Math.min(historyPageCount, visibleHistoryPage + 1))}>Next</Button></div></div>}
+        </div>
+      </ServiceModal>}
 
       {showPendingMemoModal && (
         <div

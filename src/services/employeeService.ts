@@ -15,6 +15,7 @@ export interface Employee {
   attendanceName?: string | null;
   department: string | null;
   position: string | null;
+  jobTitle: string | null; birthDate: string | null; phone: string | null; email: string | null; address: string | null; employmentType: string | null;
   startDate?: string | null;
   regularDate?: string | null;
   employmentStatus: EmploymentStatus;
@@ -35,6 +36,7 @@ export interface EmployeeInput {
   employeeNumber?: string | null;
   department?: string | null;
   position?: string | null;
+  jobTitle?: string | null; birthDate?: string | null; phone?: string | null; email?: string | null; address?: string | null; employmentType?: string | null; startDate?: string | null;
   employmentStatus?: EmploymentStatus;
   profilePhotoFile?: File | null;
   removeProfilePhoto?: boolean;
@@ -57,6 +59,7 @@ type EmployeeRow = {
   attendance_name?: string | null;
   department: string | null;
   position: string | null;
+  job_title?: string | null; birth_date?: string | null; phone?: string | null; email?: string | null; address?: string | null; employment_type?: string | null;
   start_date?: string | null;
   regular_date?: string | null;
   employment_status: string;
@@ -101,6 +104,7 @@ function mapRow(row: EmployeeRow): Employee {
     attendanceName: row.attendance_name ?? null,
     department: row.department,
     position: row.position,
+    jobTitle: row.job_title ?? null, birthDate: row.birth_date ?? null, phone: row.phone ?? null, email: row.email ?? null, address: row.address ?? null, employmentType: row.employment_type ?? null,
     startDate: row.start_date ?? null,
     regularDate: row.regular_date ?? null,
     employmentStatus: row.employment_status as EmploymentStatus,
@@ -144,21 +148,24 @@ async function writeAuditLog(
  * workspaces (used by the HR master directory). Pass a specific workspace
  * to scope the query for legacy callers.
  */
+const DIRECTORY_FIELDS = "id,workspace,employer,hr_scope,employee_number,full_name,attendance_name,department,position,start_date,regular_date,employment_status,is_deleted,deleted_at,deleted_by,created_at,updated_at,profile_photo_path";
+
+/** Directory data excludes birthday, contact details and address. */
 export async function listEmployees(hrScope: HrScope): Promise<Employee[]> {
   const client = requireClient();
+  const query = (fields: string) => client.from("employees").select(fields).eq("hr_scope",hrScope).order("full_name",{ascending:true});
+  let result = await query(DIRECTORY_FIELDS + ",job_title,employment_type");
+  if (result.error && /job_title|employment_type/i.test(result.error.message)) result = await query(DIRECTORY_FIELDS);
+  if (result.error) throw result.error;
+  return (result.data ?? []).map((row) => mapRow(row as unknown as EmployeeRow));
+}
 
-  let query = client
-    .from("employees")
-    .select("*")
-    .order("full_name", { ascending: true });
-
-  query = query.eq("hr_scope", hrScope);
-
-  const { data, error } = await query;
-
+/** Personal details are fetched only for a selected employee in the current HR scope. */
+export async function getEmployeeProfile(id: string, hrScope: HrScope): Promise<Employee> {
+  const { data, error } = await requireClient().from("employees").select("*").eq("id",id).eq("hr_scope",hrScope).maybeSingle();
   if (error) throw error;
-
-  return (data ?? []).map((row) => mapRow(row as EmployeeRow));
+  if (!data) throw new Error("Employee not found in this HR scope.");
+  return mapRow(data as EmployeeRow);
 }
 
 async function findDuplicate(
@@ -195,6 +202,137 @@ const PHOTO_TYPES: Record<string, string> = {
   "image/webp": "webp",
 };
 const signedPhotoUrls = new Map<string, { url: string; expiresAt: number }>();
+const signedPhotoRequests = new Map<string, Promise<string>>();
+const loadedPhotoPaths = new Set<string>();
+const failedPhotoPaths = new Set<string>();
+type EmployeePhotoPreloadJob = { cancelled: boolean; image?: HTMLImageElement; cancelLoad?: () => void };
+const photoPreloadJobs = new Map<string, EmployeePhotoPreloadJob>();
+const photoPreloadQueue: Array<{ path: string; job: EmployeePhotoPreloadJob }> = [];
+let activePhotoPreloads = 0;
+let photoCacheGeneration = 0;
+
+export function clearEmployeePhotoCache() {
+  photoCacheGeneration += 1;
+  signedPhotoUrls.clear();
+  signedPhotoRequests.clear();
+  loadedPhotoPaths.clear();
+  failedPhotoPaths.clear();
+  for (const job of photoPreloadJobs.values()) {
+    job.cancelled = true;
+    job.cancelLoad?.();
+  }
+  photoPreloadJobs.clear();
+  photoPreloadQueue.length = 0;
+}
+
+export function getCachedEmployeePhotoUrl(path: string) {
+  const cached = signedPhotoUrls.get(path);
+  if (cached && cached.expiresAt > Date.now() && loadedPhotoPaths.has(path)) return cached.url;
+  if (cached && cached.expiresAt <= Date.now()) {
+    signedPhotoUrls.delete(path);
+    loadedPhotoPaths.delete(path);
+  }
+  return null;
+}
+
+export function isEmployeePhotoFailed(path: string) {
+  return failedPhotoPaths.has(path);
+}
+
+export function markEmployeePhotoLoaded(path: string, url: string) {
+  if (signedPhotoUrls.get(path)?.url === url) {
+    failedPhotoPaths.delete(path);
+    loadedPhotoPaths.add(path);
+  }
+}
+
+export function markEmployeePhotoFailed(path: string) {
+  loadedPhotoPaths.delete(path);
+  failedPhotoPaths.add(path);
+}
+
+export function invalidateEmployeePhotoCache(path: string) {
+  signedPhotoUrls.delete(path);
+  signedPhotoRequests.delete(path);
+  loadedPhotoPaths.delete(path);
+  failedPhotoPaths.delete(path);
+  const job = photoPreloadJobs.get(path);
+  if (job) {
+    job.cancelled = true;
+    job.cancelLoad?.();
+    photoPreloadJobs.delete(path);
+  }
+}
+
+function drainEmployeePhotoPreloads() {
+  while (activePhotoPreloads < 2 && photoPreloadQueue.length > 0) {
+    const queued = photoPreloadQueue.shift()!;
+    const { path, job } = queued;
+    if (photoPreloadJobs.get(path) !== job || job.cancelled || getCachedEmployeePhotoUrl(path) || failedPhotoPaths.has(path)) continue;
+    activePhotoPreloads += 1;
+    const generation = photoCacheGeneration;
+    void getEmployeePhotoUrl(path).then(async (url) => {
+      if (job.cancelled) return;
+      await new Promise<void>((resolve, reject) => {
+        const image = new Image();
+        let settled = false;
+        const finish = (error?: Error) => {
+          if (settled) return;
+          settled = true;
+          image.onload = null;
+          image.onerror = null;
+          job.cancelLoad = undefined;
+          if (error) reject(error);
+          else resolve();
+        };
+        job.image = image;
+        job.cancelLoad = () => {
+          image.removeAttribute("src");
+          finish();
+        };
+        image.decoding = "async";
+        image.fetchPriority = "low";
+        image.onload = () => { void image.decode().catch(() => undefined).then(() => finish()); };
+        image.onerror = () => finish(new Error("Employee photo preload failed"));
+        image.src = url;
+      });
+    }).then(() => {
+      if (!job.cancelled && generation === photoCacheGeneration) {
+        const url = signedPhotoUrls.get(path)?.url;
+        if (url) markEmployeePhotoLoaded(path, url);
+      }
+    }).catch(() => {
+      if (!job.cancelled && generation === photoCacheGeneration) failedPhotoPaths.add(path);
+    }).finally(() => {
+      activePhotoPreloads = Math.max(0, activePhotoPreloads - 1);
+      if (photoPreloadJobs.get(path) === job) photoPreloadJobs.delete(path);
+      drainEmployeePhotoPreloads();
+    });
+  }
+}
+
+export function preloadEmployeePhotos(paths: string[]) {
+  const jobs: Array<{ path: string; job: EmployeePhotoPreloadJob }> = [];
+  for (const path of new Set(paths.filter(Boolean))) {
+    if (getCachedEmployeePhotoUrl(path) || failedPhotoPaths.has(path)) continue;
+    let job = photoPreloadJobs.get(path);
+    if (!job) {
+      job = { cancelled: false };
+      photoPreloadJobs.set(path, job);
+      photoPreloadQueue.push({ path, job });
+    }
+    jobs.push({ path, job });
+  }
+  drainEmployeePhotoPreloads();
+  return () => {
+    for (const { path, job } of jobs) {
+      if (photoPreloadJobs.get(path) !== job) continue;
+      if (job.image) continue;
+      job.cancelled = true;
+      photoPreloadJobs.delete(path);
+    }
+  };
+}
 
 export function validateEmployeePhoto(file: Pick<File, "type" | "size">) {
   if (!PHOTO_TYPES[file.type]) return "Please select a JPG, PNG, or WebP image.";
@@ -205,10 +343,22 @@ export function validateEmployeePhoto(file: Pick<File, "type" | "size">) {
 export async function getEmployeePhotoUrl(path: string) {
   const cached = signedPhotoUrls.get(path);
   if (cached && cached.expiresAt > Date.now()) return cached.url;
-  const { data, error } = await requireClient().storage.from(EMPLOYEE_PHOTO_BUCKET).createSignedUrl(path, 3600);
-  if (error) throw error;
-  signedPhotoUrls.set(path, { url: data.signedUrl, expiresAt: Date.now() + 55 * 60 * 1000 });
-  return data.signedUrl;
+  if (cached) {
+    signedPhotoUrls.delete(path);
+    loadedPhotoPaths.delete(path);
+  }
+  const existingRequest = signedPhotoRequests.get(path);
+  if (existingRequest) return existingRequest;
+  const generation = photoCacheGeneration;
+  const request = requireClient().storage.from(EMPLOYEE_PHOTO_BUCKET).createSignedUrl(path, 3600).then(({ data, error }) => {
+    if (error) throw error;
+    if (generation === photoCacheGeneration) signedPhotoUrls.set(path, { url: data.signedUrl, expiresAt: Date.now() + 55 * 60 * 1000 });
+    return data.signedUrl;
+  }).finally(() => {
+    if (signedPhotoRequests.get(path) === request) signedPhotoRequests.delete(path);
+  });
+  signedPhotoRequests.set(path, request);
+  return request;
 }
 
 async function uploadEmployeePhoto(employee: Employee, file: File) {
@@ -226,7 +376,7 @@ async function uploadEmployeePhoto(employee: Employee, file: File) {
   }
   if (employee.profilePhotoPath && employee.profilePhotoPath !== path) {
     await client.storage.from(EMPLOYEE_PHOTO_BUCKET).remove([employee.profilePhotoPath]);
-    signedPhotoUrls.delete(employee.profilePhotoPath);
+    invalidateEmployeePhotoCache(employee.profilePhotoPath);
   }
   return mapRow(data as EmployeeRow);
 }
@@ -238,7 +388,7 @@ async function removeEmployeePhoto(employee: Employee) {
   const { data, error } = await client.from("employees").update({ profile_photo_path: null }).eq("id", employee.id).eq("hr_scope", employee.hrScope).select("*").single();
   if (error) throw new Error("The profile photo could not be removed. Please try again.");
   await client.storage.from(EMPLOYEE_PHOTO_BUCKET).remove([oldPath]);
-  signedPhotoUrls.delete(oldPath);
+  invalidateEmployeePhotoCache(oldPath);
   return mapRow(data as EmployeeRow);
 }
 
@@ -288,12 +438,18 @@ export async function addEmployee(
     is_deleted: false,
   };
 
+  if (input.startDate !== undefined) Object.assign(payload, { start_date: cleanString(input.startDate) });
+  for (const [key, value] of Object.entries({ job_title: input.jobTitle, birth_date: input.birthDate, phone: input.phone, email: input.email, address: input.address, employment_type: input.employmentType })) {
+    if (value !== undefined) Object.assign(payload, { [key]: cleanString(value) });
+  }
+
   const { data, error } = await client
     .from("employees")
     .insert(payload)
     .select("*")
     .single();
 
+  if (error && /job_title|birth_date|phone|email|address|employment_type/i.test(error.message) && /column|schema cache/i.test(error.message)) throw new Error("Employee profile fields are unavailable until migration 077 is applied manually.");
   if (error) throw error;
 
   let employee = mapRow(data as EmployeeRow);
@@ -351,6 +507,11 @@ export async function updateEmployee(
     position: cleanString(input.position ?? null),
   };
 
+  if (input.startDate !== undefined) payload.start_date = cleanString(input.startDate);
+  for (const [key, value] of Object.entries({ job_title: input.jobTitle, birth_date: input.birthDate, phone: input.phone, email: input.email, address: input.address, employment_type: input.employmentType })) {
+    if (value !== undefined) payload[key] = cleanString(value);
+  }
+
   if (input.employmentStatus) {
     payload.employment_status = input.employmentStatus;
   }
@@ -362,6 +523,7 @@ export async function updateEmployee(
     .select("*")
     .single();
 
+  if (error && /job_title|birth_date|phone|email|address|employment_type/i.test(error.message) && /column|schema cache/i.test(error.message)) throw new Error("Employee profile fields are unavailable until migration 077 is applied manually.");
   if (error) throw error;
 
   let employee = mapRow(data as EmployeeRow);

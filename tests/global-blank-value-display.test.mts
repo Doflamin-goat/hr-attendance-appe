@@ -25,7 +25,7 @@ test("display formatters are used only at presentation call sites", () => {
   const employees = readFileSync(new URL("../src/pages/EmployeesPage.tsx", import.meta.url), "utf8");
   const service = readFileSync(new URL("../src/pages/Service.tsx", import.meta.url), "utf8");
   const report = readFileSync(new URL("../src/utils/comprehensiveReport.ts", import.meta.url), "utf8");
-  assert.match(employees, /displayAttendanceCount\(value\)/);
+  assert.match(employees, /segment\.count \? `\$\{Math\.round\(segment\.count \/ totalHeadcount \* 100\)\}%` : ""/);
   assert.match(service, /displayOptionalValue\(event\.requestedBy\)/);
   assert.doesNotMatch(report, /displayOptionalValue|displayAttendanceCount/);
 });

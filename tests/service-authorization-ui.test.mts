@@ -22,7 +22,7 @@ test("removing a suggestion does not change historical Service record names", ()
 test("Service form and records keep the authorization fields and existing actions", () => {
   const page = readFileSync(new URL("../src/pages/Service.tsx", import.meta.url), "utf8");
   for (const field of ["requestedBy", "authorizedBy", "approvedBy"]) {
-    assert.match(page, new RegExp(`event\\.${field} \\|\\| "—"`));
+    assert.match(page, new RegExp(`displayOptionalValue\\(event\\.${field}\\)`));
     assert.match(page, new RegExp(`form\\[field\\]`));
   }
   assert.match(page, /ServiceAuthorizationCombobox/);

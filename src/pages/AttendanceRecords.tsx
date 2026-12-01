@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAuth } from "../context/AuthContext";
 import { useAttendance } from "../context/AttendanceContext";
 import { useEmployees } from "../context/EmployeesContext";
@@ -65,8 +65,8 @@ function AttendanceEditDialog({
           </>}
         </div>
         <div className="space-y-3">
-          <Input label={isCheckin ? "First Check-In Time" : "Final Check-Out Time"} type="time" step="1" value={time} onChange={(e) => onTimeChange(e.target.value)} autoFocus />
-          <Textarea label="Optional Note" value={note} onChange={(e) => onNoteChange(e.target.value)} placeholder={isCheckin ? "Corrected from attendance record" : "Returned from field service"} />
+          <Input label={isCheckin ? "First Check-In Time" : "Final Check-Out Time"} required type="time" step="1" value={time} onChange={(e) => onTimeChange(e.target.value)} autoFocus />
+          <Textarea label="Note" value={note} onChange={(e) => onNoteChange(e.target.value)} placeholder={isCheckin ? "Corrected from attendance record" : "Returned from field service"} />
           {error && <p className="rounded-lg border border-danger-200 bg-danger-50 px-3 py-2 text-sm text-danger-700" role="alert">{error}</p>}
           <Button onClick={onSave} disabled={!time || saving}>{saving ? "Saving..." : isCheckin ? "Save Check-In" : "Save Check-Out"}</Button>
         </div>
@@ -94,19 +94,19 @@ export function AttendanceRecords() {
   const names = useMemo(() => [...new Set(mainDailyAttendance.map((r) => r.employeeName))].sort(), [mainDailyAttendance]);
   const records = useMemo(() => mainDailyAttendance.filter((r) => (month === "all" || r.workDate.startsWith(month)) && (day === "all" || r.workDate === day) && (employee === "all" || r.employeeName === employee) && (status === "all" || r.status === status) && r.employeeName.toLowerCase().includes(search.trim().toLowerCase())), [mainDailyAttendance, month, day, employee, status, search]);
   const activeModal = editMode && editRecord ? { mode: editMode, record: editRecord } : null;
+  const closeEditor = useCallback((force = false) => { if (!saving || force) { setEditMode(null); setEditRecord(null); setEditError(""); restoreFocusRef.current?.focus(); } }, [saving]);
 
   useEffect(() => {
-    if (!activeModal) return;
+    if (!editMode || !editRecord) return;
     const previousOverflow = document.body.style.overflow;
     const onKeyDown = (event: KeyboardEvent) => { if (event.key === "Escape" && !saving) closeEditor(); };
     document.body.style.overflow = "hidden";
     document.addEventListener("keydown", onKeyDown);
     return () => { document.body.style.overflow = previousOverflow; document.removeEventListener("keydown", onKeyDown); };
-  }, [activeModal, saving]);
+  }, [editMode, editRecord, saving, closeEditor]);
 
   if (hrScope !== "MAIN") return <EmptyState title="MAIN Office only" description="Attendance Records is available to the MAIN Office workspace." bordered />;
   const canManage = role === "HR";
-  function closeEditor(force = false) { if (!saving || force) { setEditMode(null); setEditRecord(null); setEditError(""); restoreFocusRef.current?.focus(); } }
   const openEditor = (mode: EditMode, record: MainDailyAttendance, button?: HTMLButtonElement) => {
     restoreFocusRef.current = button ?? null;
     setEditMode(mode); setEditRecord(record); setEditError("");

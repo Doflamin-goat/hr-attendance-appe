@@ -5,11 +5,13 @@ import {
   Clock,
   ShieldCheck,
   UserX,
+  UserRoundX,
   Timer,
   Bell,
   Users,
   CheckCheck,
   CalendarRange,
+  CalendarDays,
   LogOut,
   Menu,
   X,
@@ -21,6 +23,8 @@ import {
   BriefcaseBusiness,
   PanelLeft,
   Check,
+  Building2,
+  Settings2,
 } from "lucide-react";
 import { Link, Outlet, useLocation } from "react-router";
 import { useAttendance } from "../../context/AttendanceContext";
@@ -28,8 +32,10 @@ import { useAuth } from "../../context/AuthContext";
 import { ThemeToggle } from "../ui";
 import { loadAttendanceNotifications, type AttendanceNotification } from "../../services/notificationService";
 import { WattsIcon } from "../branding/WattsIcon";
-import { AppFooter } from "./AppFooter";
 import { approvalNotificationSeenId, hasNewUnreadNotification, notificationBadgeLabel, notificationSeenKey, readSeenNotificationIds, saveSeenNotificationIds, unseenNotificationIds } from "../../utils/notificationAnimation";
+import { featureReleases, type NewFeatureId } from "../../config/featureReleases";
+import { badgeEligibleToday, firstSeenBadge, millisecondsUntilManilaMidnight } from "../../utils/newFeatureBadges";
+import { usePreferences } from "../../context/PreferencesContext";
 
 type NavItem = {
   name: string;
@@ -37,30 +43,66 @@ type NavItem = {
   icon: typeof LayoutDashboard;
   roles?: ("Admin" | "HR")[];
   mainOnly?: boolean;
+  feature?: NewFeatureId;
 };
 
 const navigation: NavItem[] = [
   { name: "Dashboard", href: "/", icon: LayoutDashboard },
   { name: "Employees", href: "/employees", icon: Users },
-  { name: "Late", href: "/lates", icon: Clock, roles: ["Admin", "HR"] },
+  { name: "Calendar", href: "/calendar", icon: CalendarDays, roles: ["Admin", "HR"], feature: "calendar" },
+  { name: "Late Records", href: "/lates", icon: Clock, roles: ["Admin", "HR"] },
   { name: "Undertime", href: "/undertime", icon: Timer, roles: ["HR"] },
   { name: "Half-Day", href: "/half-day", icon: CalendarRange, roles: ["HR"] },
   { name: "Absences", href: "/absences", icon: UserX, roles: ["HR"] },
   { name: "Exemptions", href: "/exemptions", icon: ShieldCheck, roles: ["Admin", "HR"] },
+  { name: "Suspension", href: "/suspension", icon: UserRoundX, roles: ["HR"], feature: "suspension" },
   { name: "Leave", href: "/leave", icon: Palmtree, roles: ["HR"] },
   { name: "Attendance Records", href: "/attendance-records", icon: ListChecks, roles: ["Admin", "HR"], mainOnly: true },
   { name: "Approvals", href: "/approvals", icon: ClipboardCheck, roles: ["Admin"] },
   { name: "Absence Records", href: "/absence-records", icon: UserX, roles: ["Admin"] },
   { name: "Service", href: "/service", icon: BriefcaseBusiness, roles: ["Admin", "HR"] },
+  { name: "Departments", href: "/departments", icon: Building2, roles: ["Admin", "HR"], feature: "departments" },
+  { name: "Settings", href: "/settings", icon: Settings2, roles: ["Admin", "HR"], feature: "settings" },
   { name: "Recycle Bin", href: "/recycle-bin", icon: Trash2, roles: ["HR"] },
 ];
 
 const navigationGroups = [
-  { label: "Overview", items: navigation.filter((item) => ["/", "/employees"].includes(item.href)) },
-  { label: "Attendance Management", items: navigation.filter((item) => ["/lates", "/undertime", "/half-day", "/absences", "/exemptions", "/leave", "/attendance-records", "/approvals", "/absence-records"].includes(item.href)) },
+  { label: "Overview", items: navigation.filter((item) => ["/", "/employees", "/calendar"].includes(item.href)) },
+  { label: "Attendance Management", items: navigation.filter((item) => ["/lates", "/undertime", "/half-day", "/absences", "/exemptions", "/suspension", "/leave", "/attendance-records", "/approvals", "/absence-records"].includes(item.href)) },
   { label: "Service Management", items: navigation.filter((item) => item.href === "/service") },
-  { label: "System", items: navigation.filter((item) => item.href === "/recycle-bin") },
+  { label: "Organization", items: navigation.filter((item) => item.href === "/departments") },
+  { label: "System", items: navigation.filter((item) => ["/settings", "/recycle-bin"].includes(item.href)) },
 ];
+
+function NewFeatureBadge({ featureId, collapsed }: { featureId: NewFeatureId; collapsed: boolean }) {
+  const { user } = useAuth();
+  const feature = featureReleases.find((item) => item.id === featureId)!;
+  const badgeRef = useRef<HTMLSpanElement>(null);
+  const storage = (() => { try { return window.localStorage; } catch { return null; } })();
+  const [show, setShow] = useState(() => badgeEligibleToday(feature, user?.id ?? null, import.meta.env.DEV, storage));
+  useEffect(() => {
+    const update = () => {
+      setShow(badgeEligibleToday(feature, user?.id ?? null, import.meta.env.DEV, storage));
+    };
+    update();
+    const timer = window.setTimeout(update, millisecondsUntilManilaMidnight());
+    return () => window.clearTimeout(timer);
+  }, [feature, user?.id, storage]);
+  useEffect(() => {
+    if (!show || !badgeRef.current) return;
+    const observer = new IntersectionObserver((entries) => {
+      if (!entries.some(entry => entry.isIntersecting)) return;
+      setShow(firstSeenBadge(feature,user?.id ?? null,true,import.meta.env.DEV,storage));
+      observer.disconnect();
+    });
+    observer.observe(badgeRef.current);
+    return () => observer.disconnect();
+  }, [show, feature, user?.id, storage]);
+  if (!show) return null;
+  return collapsed
+    ? <span ref={badgeRef} aria-label={`${featureId} NEW`} title={`${featureId[0].toUpperCase()}${featureId.slice(1)} · NEW`} className="absolute right-2 top-1.5 h-1.5 w-1.5 rounded-full bg-brand-500" />
+    : <span ref={badgeRef} className="ml-auto shrink-0 rounded bg-brand-50 px-1.5 py-0.5 text-[9px] font-semibold leading-none text-brand-700">NEW</span>;
+}
 
 const APP_SHELL_HEADER_HEIGHT = "h-14";
 const SIDEBAR_MODE_KEY = "watts-sidebar-mode";
@@ -255,6 +297,7 @@ function SidebarContent({
                     }`}
                   />
                   <span aria-hidden={collapsed} className={`watts-sidebar-label overflow-hidden whitespace-nowrap ${collapsed ? "max-w-0 -translate-x-1 opacity-0" : "max-w-40 flex-1 translate-x-0 opacity-100"}`}>{item.name}</span>
+                  {item.feature && <NewFeatureBadge featureId={item.feature} collapsed={collapsed} />}
                   {showTrashBadge && (
                     <span
                       className={`${collapsed ? "absolute right-0 top-0" : "ml-auto"} inline-flex h-4 min-w-[18px] items-center justify-center rounded-full bg-slate-200 px-1.5 text-[10px] font-semibold text-slate-700`}
@@ -291,19 +334,19 @@ function SidebarContent({
             role="menu"
             aria-label="Profile and account actions"
             style={{ top: profilePopoverPosition.top, left: profilePopoverPosition.left }}
-            className="fixed z-[70] w-56 rounded-xl border border-slate-200 bg-white p-3 text-slate-900 shadow-xl dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+            className="fixed z-[70] w-56 rounded-xl border border-slate-200 bg-white p-3 text-slate-900 shadow-xl dark:border-border dark:bg-surface"
           >
             <div className="px-2 py-1">
               <p className="truncate text-sm font-semibold">{workspace === "WAIS" ? "Main Office" : workspace === "APP" ? "ITC Plant" : "No workspace"}</p>
               <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">{role ? `${role} access` : "Signed in"}</p>
             </div>
-            <div className="my-2 border-t border-slate-200 dark:border-slate-700" />
+            <div className="my-2 border-t border-slate-200 dark:border-border" />
             <button
               ref={profileLogoutRef}
               type="button"
               role="menuitem"
               onClick={() => { setProfilePopoverOpen(false); onSignOut(); }}
-              className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm text-slate-700 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 dark:text-slate-200 dark:hover:bg-slate-800"
+              className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm text-slate-700 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 dark:hover:bg-surface-muted"
             >
               <LogOut className="h-4 w-4" />
               Logout
@@ -337,6 +380,7 @@ function SidebarContent({
 }
 
 export function RootLayout() {
+  const { preferences, update: updatePreferences } = usePreferences();
   const location = useLocation();
   const {
     memoAlerts,
@@ -395,7 +439,8 @@ export function RootLayout() {
   const [isBellMounted, setIsBellMounted] = useState(false);
   const [isBellVisible, setIsBellVisible] = useState(false);
   const [isMobileNavOpen, setIsMobileNavOpen] = useState(false);
-  const [sidebarMode, setSidebarMode] = useState<SidebarMode>(readSidebarMode);
+  const [sidebarMode, setSidebarMode] = useState<SidebarMode>(() => preferences.sidebar || readSidebarMode());
+  useEffect(() => { setSidebarMode(preferences.sidebar); }, [preferences.sidebar]);
   const [isModeMenuOpen, setIsModeMenuOpen] = useState(false);
   const [isDesktopSidebarExpanded, setIsDesktopSidebarExpanded] = useState(false);
   const sidebarRef = useRef<HTMLElement>(null);
@@ -506,6 +551,7 @@ export function RootLayout() {
   const selectSidebarMode = (mode: SidebarMode) => {
     cancelSidebarCollapse();
     setSidebarMode(mode);
+    updatePreferences({ sidebar: mode });
     setIsDesktopSidebarExpanded(false);
     setIsModeMenuOpen(false);
     requestAnimationFrame(() => modeButtonRef.current?.focus());
@@ -735,7 +781,7 @@ export function RootLayout() {
                 >
                   <Bell ref={bellIconRef} className={`watts-notification-bell w-5 h-5 ${notificationCount > 0 ? "watts-notification-bell-unread" : ""}`} />
 
-                  <span ref={badgeRef} aria-hidden="true" className={`watts-notification-badge absolute top-1 right-1 min-w-[16px] h-4 px-1 rounded-full bg-emerald-500 text-white text-[10px] font-bold flex items-center justify-center shadow-sm ring-2 ring-white dark:ring-slate-900 ${notificationCount ? "watts-notification-badge-visible watts-notification-badge-pulse" : "watts-notification-badge-hidden"}`}>
+                  <span ref={badgeRef} aria-hidden="true" className={`watts-notification-badge absolute top-1 right-1 min-w-[16px] h-4 px-1 rounded-full bg-brand-600 text-on-brand text-[10px] font-bold flex items-center justify-center shadow-sm ring-2 ring-white dark:ring-slate-900 ${notificationCount ? "watts-notification-badge-visible watts-notification-badge-pulse" : "watts-notification-badge-hidden"}`}>
                     {notificationCount ? notificationBadgeLabel(notificationCount) : ""}
                   </span>
                 </button>
@@ -825,7 +871,7 @@ export function RootLayout() {
             <Outlet />
           </div>
         </main>
-        <AppFooter compact />
+        <footer className="px-5 pb-3 text-center text-[10px] text-slate-400">© 2026 APP Electric Corporation</footer>
       </div>
     </div>
   );

@@ -499,7 +499,7 @@ export function LateRecords() {
               </div>
 
               <Input
-                label="Reason / Remarks (optional)"
+                label="Reason / Remarks"
                 value={mlReason}
                 onChange={(e) => setMlReason(e.target.value)}
                 placeholder="e.g. Missed biometric scan; verified by supervisor"
@@ -593,7 +593,7 @@ export function LateRecords() {
 
               <div className="rounded-lg border border-slate-200 p-3">
                 <p className="text-sm font-medium text-slate-700 mb-2">
-                  Manual Override (optional)
+                  Manual Override
                 </p>
                 <div className="grid grid-cols-1 md:grid-cols-[1fr_1fr_120px] gap-2">
                   <Input
@@ -620,7 +620,7 @@ export function LateRecords() {
               </div>
 
               <Input
-                label="Reason (optional)"
+                label="Reason"
                 value={conversionReason}
                 onChange={(e) => setConversionReason(e.target.value)}
                 placeholder="e.g. Approved undertime conversion"

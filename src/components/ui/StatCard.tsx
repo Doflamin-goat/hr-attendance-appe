@@ -61,8 +61,6 @@ function AnimatedNumber({
 
   useEffect(() => {
     if (REDUCED_MOTION) {
-      setDisplayed(value);
-      previousRef.current = value;
       return;
     }
 
@@ -92,7 +90,7 @@ function AnimatedNumber({
     return () => cancelAnimationFrame(frameId);
   }, [value, duration]);
 
-  return <>{displayed.toLocaleString()}</>;
+  return <>{(REDUCED_MOTION ? value : displayed).toLocaleString()}</>;
 }
 
 export function StatCard({
@@ -141,7 +139,7 @@ export function StatCard({
             {isNumeric ? <AnimatedNumber value={value as number} /> : value}
           </p>
           {(hint || trend) && (
-            <div className="mt-2 flex items-center gap-2 text-xs">
+            <div className={`mt-2 flex items-center gap-2 ${isSm ? "text-[11px]" : "text-xs"}`}>
               {trend && (
                 <span className={`font-medium ${trendTones[trend.direction]}`}>
                   {trend.label}

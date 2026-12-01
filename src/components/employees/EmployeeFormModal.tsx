@@ -4,6 +4,7 @@ import { Camera, Trash2, UserPlus, UserCog, X } from "lucide-react";
 import { Button, Input, Select } from "../ui";
 import { EmployeeAvatar } from "./EmployeeAvatar";
 import { validateEmployeePhoto } from "../../services/employeeService";
+import { canonicalizeEmployeePhone, employeePhoneForEditor, prepareEmployeePhoneInput } from "../../utils/employeePhone";
 import type {
   Employee,
   EmployeeInput,
@@ -32,6 +33,7 @@ type FormState = {
   employeeNumber: string;
   department: string;
   position: string;
+  jobTitle: string; birthDate: string; phone: string; email: string; address: string; employmentType: string; startDate: string;
   employmentStatus: EmploymentStatus;
 };
 
@@ -43,6 +45,7 @@ function makeEmptyForm(defaultWorkspace?: Workspace | null): FormState {
     employeeNumber: "",
     department: "",
     position: "",
+    jobTitle: "", birthDate: "", phone: "", email: "", address: "", employmentType: "", startDate: "",
     employmentStatus: "active",
   };
 }
@@ -93,6 +96,7 @@ export function EmployeeFormModal({
         employeeNumber: initial.employeeNumber ?? "",
         department: initial.department ?? "",
         position: initial.position ?? "",
+        jobTitle: initial.jobTitle ?? "", birthDate: initial.birthDate ?? "", phone: employeePhoneForEditor(initial.phone).value, email: initial.email ?? "", address: initial.address ?? "", employmentType: initial.employmentType ?? "", startDate: initial.startDate ?? "",
         employmentStatus: initial.employmentStatus ?? "active",
       });
     } else if (mode === "add" && initial) {
@@ -103,6 +107,7 @@ export function EmployeeFormModal({
         employeeNumber: initial.employeeNumber ?? "",
         department: initial.department ?? "",
         position: initial.position ?? "",
+        jobTitle: initial.jobTitle ?? "", birthDate: initial.birthDate ?? "", phone: employeePhoneForEditor(initial.phone).value, email: initial.email ?? "", address: initial.address ?? "", employmentType: initial.employmentType ?? "", startDate: initial.startDate ?? "",
         employmentStatus: "active",
       });
     } else {
@@ -140,6 +145,7 @@ export function EmployeeFormModal({
   }, [open, onClose, submitting]);
 
   const title = mode === "add" ? "Add Employee" : "Edit Employee";
+  const phoneInvalid = Boolean(error?.startsWith("Enter a valid Philippine mobile number"));
 
   const description =
     mode === "add"
@@ -165,6 +171,12 @@ export function EmployeeFormModal({
 
     if (!isValid || submitting) return;
 
+    const phone = canonicalizeEmployeePhone(form.phone);
+    if (phone.error) {
+      setError(phone.error);
+      return;
+    }
+
     setSubmitting(true);
     setError(null);
 
@@ -177,6 +189,13 @@ export function EmployeeFormModal({
         employeeNumber: form.employeeNumber.trim() || null,
         department: form.department.trim() || null,
         position: form.position.trim() || null,
+        jobTitle: form.jobTitle.trim() || (initial?.jobTitle ? null : undefined),
+        birthDate: form.birthDate || (initial?.birthDate ? null : undefined),
+        phone: phone.value ?? (initial?.phone ? null : undefined),
+        email: form.email.trim() || (initial?.email ? null : undefined),
+        address: form.address.trim() || (initial?.address ? null : undefined),
+        employmentType: form.employmentType.trim() || (initial?.employmentType ? null : undefined),
+        startDate: form.startDate || (initial?.startDate ? null : undefined),
         employmentStatus: form.employmentStatus,
         profilePhotoFile: photoFile,
         removeProfilePhoto: removePhoto,
@@ -213,7 +232,7 @@ export function EmployeeFormModal({
       <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
         <form
           onSubmit={handleSubmit}
-          className="ui-modal-in w-full max-w-lg rounded-2xl bg-white shadow-2xl border border-slate-200 overflow-hidden"
+          className="ui-modal-in w-full max-h-[90vh] max-w-2xl rounded-2xl bg-white shadow-2xl border border-slate-200 overflow-hidden"
         >
           <div className="flex items-start justify-between gap-4 px-6 pt-6">
             <div className="flex items-start gap-3 min-w-0">
@@ -242,7 +261,7 @@ export function EmployeeFormModal({
             </button>
           </div>
 
-          <div className="px-6 py-5 space-y-4">
+          <div className="max-h-[70vh] space-y-4 overflow-y-auto px-6 py-5">
             <div className="flex items-center gap-4 rounded-xl border border-slate-200 bg-slate-50 p-3">
               {previewUrl ? <img src={previewUrl} alt="Selected profile preview" className="h-20 w-20 rounded-full border border-brand-100 object-cover" /> : <EmployeeAvatar employeeId={initial?.id} name={form.fullName || "Employee"} profilePhotoPath={removePhoto ? null : initial?.profilePhotoPath} size="lg" />}
               <div className="min-w-0 flex-1">
@@ -255,56 +274,32 @@ export function EmployeeFormModal({
                 </div>
               </div>
             </div>
-            <Input
-              ref={fullNameRef}
-              label="Full Name *"
-              name="fullName"
-              placeholder="Dela Cruz, Juan"
-              value={form.fullName}
-              onChange={(e) => handleChange("fullName", e.target.value)}
-              required
-            />
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <Select
-                label="Employer *"
-                name="employer"
-                value={form.employer}
-                onChange={(e) => handleChange("employer", e.target.value as Employer | "")}
-                required
-              >
-                <option value="" disabled>Select employer...</option>
-                <option value="APP">APP</option>
-                <option value="WAIS">WAIS</option>
-                <option value="WATTS APP">WATTS APP</option>
-                <option value="M2B">M2B</option>
-              </Select>
-
-              <Input
-                label="Position"
-                name="position"
-                placeholder="e.g. Production Staff"
-                value={form.position}
-                onChange={(e) => handleChange("position", e.target.value)}
-              />
+            <div className="space-y-4">
+              <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">Basic Information</p>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="sm:col-span-2"><Input ref={fullNameRef} label="Full Name *" name="fullName" placeholder="Dela Cruz, Juan" value={form.fullName} onChange={(e) => handleChange("fullName", e.target.value)} required /></div>
+                <Input label="Birthday" type="date" value={form.birthDate} onChange={(e) => handleChange("birthDate", e.target.value)} />
+                <div className="w-full">
+                  <label htmlFor="employee-phone" className="mb-1.5 block text-sm font-medium text-slate-700">Phone</label>
+                  <div className={`flex h-10 items-center overflow-hidden rounded-lg border bg-surface focus-within:ring-2 ${phoneInvalid ? "border-danger-600 focus-within:border-danger-600 focus-within:ring-danger-100" : "border-border-strong focus-within:border-brand-500 focus-within:ring-brand-100"}`}>
+                    {prepareEmployeePhoneInput(form.phone).showPhilippinePrefix && <span aria-hidden="true" className="border-r border-border px-3 text-sm text-slate-600">+63</span>}
+                    <input id="employee-phone" name="phone" type="tel" autoComplete="tel" aria-label="Phone" value={form.phone} placeholder={prepareEmployeePhoneInput(form.phone).showPhilippinePrefix ? "9XX XXX XXXX" : "Phone number"} onChange={(event) => handleChange("phone", prepareEmployeePhoneInput(event.target.value).value)} className="h-full min-w-0 flex-1 border-0 bg-transparent px-3 text-sm text-slate-900 outline-none placeholder:text-slate-500 focus:ring-0" />
+                  </div>
+                </div>
+                <Input label="Email" type="email" value={form.email} onChange={(e) => handleChange("email", e.target.value)} />
+                <Input label="Address" value={form.address} onChange={(e) => handleChange("address", e.target.value)} />
+              </div>
+              <p className="pt-2 text-xs font-semibold uppercase tracking-wider text-slate-500">Employment Information</p>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Select label="Employer *" name="employer" value={form.employer} onChange={(e) => handleChange("employer", e.target.value as Employer | "")} required>
+                  <option value="" disabled>Select employer...</option>
+                  <option value="APP">APP</option><option value="WAIS">WAIS</option><option value="WATTS APP">WATTS APP</option><option value="M2B">M2B</option>
+                </Select>
+                <Input label="Department" value={form.department} onChange={(e) => handleChange("department", e.target.value)} />
+                <Input label="Position" value={form.position} onChange={(e) => handleChange("position", e.target.value)} />
+                <Input label="Start Date" type="date" value={form.startDate} onChange={(e) => handleChange("startDate", e.target.value)} />
+              </div>
             </div>
-
-            {mode === "edit" && (
-              <Select
-                label="Employment Status"
-                name="employmentStatus"
-                value={form.employmentStatus}
-                onChange={(e) =>
-                  handleChange(
-                    "employmentStatus",
-                    e.target.value as EmploymentStatus
-                  )
-                }
-              >
-                <option value="active">Active</option>
-                <option value="inactive">Inactive</option>
-              </Select>
-            )}
 
             {error && (
               <div className="rounded-lg border border-danger-100 bg-danger-50 px-3 py-2 text-sm text-danger-700">

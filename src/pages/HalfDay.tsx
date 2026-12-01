@@ -374,6 +374,7 @@ export function HalfDay() {
             <div className="mt-6 grid gap-5 sm:grid-cols-2">
               <Select
                 label="Employee Name"
+                required
                 hint="Only active employees are available."
                 value={employee}
                 onChange={(event) => setEmployee(event.target.value)}
@@ -388,10 +389,11 @@ export function HalfDay() {
               </Select>
 
               <label className="block text-sm font-medium text-slate-700">
-                Date
+                Date <span aria-hidden="true" className="text-danger-600">*</span>
                 <input
                   className="mt-1.5 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-800"
                   type="date"
+                  required
                   value={date}
                   onChange={(event) => setDate(event.target.value)}
                 />
@@ -399,6 +401,7 @@ export function HalfDay() {
 
               <Select
                 label="Absent period"
+                required
                 value={period}
                 onChange={(event) =>
                   setPeriod(event.target.value as HalfDayPeriod)
@@ -420,8 +423,9 @@ export function HalfDay() {
             </div>
 
             <label className="mt-5 block text-sm font-medium text-slate-700">
-              Reason
+              Reason <span aria-hidden="true" className="text-danger-600">*</span>
               <textarea
+                required
                 className="mt-1.5 min-h-20 w-full rounded-lg border border-slate-300 p-3 text-sm"
                 value={reason}
                 onChange={(event) => setReason(event.target.value)}

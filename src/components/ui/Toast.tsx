@@ -1,51 +1,6 @@
 import { useEffect, useState } from "react";
 import { CheckCircle2, AlertCircle, AlertTriangle, Info, X } from "lucide-react";
-
-export type ToastTone = "success" | "error" | "warning" | "info";
-
-export type ToastOptions = {
-  tone?: ToastTone;
-  title?: string;
-  description?: string;
-  duration?: number;
-};
-
-type ToastItem = Required<Pick<ToastOptions, "tone">> & {
-  id: number;
-  title?: string;
-  description?: string;
-  duration: number;
-};
-
-type Listener = (toast: ToastItem) => void;
-
-const listeners = new Set<Listener>();
-let nextId = 1;
-
-function emit(options: ToastOptions): number {
-  const item: ToastItem = {
-    id: nextId++,
-    tone: options.tone ?? "info",
-    title: options.title,
-    description: options.description,
-    duration: options.duration ?? 4500,
-  };
-
-  listeners.forEach((listener) => listener(item));
-  return item.id;
-}
-
-export const toast = {
-  show: (options: ToastOptions) => emit(options),
-  success: (title: string, description?: string) =>
-    emit({ tone: "success", title, description }),
-  error: (title: string, description?: string) =>
-    emit({ tone: "error", title, description }),
-  warning: (title: string, description?: string) =>
-    emit({ tone: "warning", title, description }),
-  info: (title: string, description?: string) =>
-    emit({ tone: "info", title, description }),
-};
+import { subscribeToasts, type ToastItem, type ToastTone } from "./toastStore";
 
 const toneStyles: Record<
   ToastTone,
@@ -77,7 +32,7 @@ export function ToastProvider() {
   const [items, setItems] = useState<ToastItem[]>([]);
 
   useEffect(() => {
-    const listener: Listener = (item) => {
+    const listener = (item: ToastItem) => {
       setItems((prev) => [...prev, item]);
 
       if (item.duration > 0) {
@@ -87,10 +42,7 @@ export function ToastProvider() {
       }
     };
 
-    listeners.add(listener);
-    return () => {
-      listeners.delete(listener);
-    };
+    return subscribeToasts(listener);
   }, []);
 
   const dismiss = (id: number) =>

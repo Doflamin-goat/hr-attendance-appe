@@ -1,4 +1,5 @@
 import { forwardRef, type TextareaHTMLAttributes } from "react";
+import { FieldLabel } from "./FieldLabel";
 
 type Props = TextareaHTMLAttributes<HTMLTextAreaElement> & {
   label?: string;
@@ -16,12 +17,7 @@ export const Textarea = forwardRef<HTMLTextAreaElement, Props>(function Textarea
   return (
     <div className="w-full">
       {label && (
-        <label
-          htmlFor={fieldId}
-          className="block text-sm font-medium text-slate-700 mb-1.5"
-        >
-          {label}
-        </label>
+        <FieldLabel htmlFor={fieldId} required={rest.required} className="mb-1.5">{label.replace(/\s*(?:\*|\((?:optional|required)\))$/i, "")}</FieldLabel>
       )}
 
       <textarea
@@ -29,10 +25,10 @@ export const Textarea = forwardRef<HTMLTextAreaElement, Props>(function Textarea
         id={fieldId}
         rows={4}
         {...rest}
-        className={`w-full rounded-lg border bg-white px-3 py-2 text-sm text-slate-800 placeholder:text-slate-400 outline-none transition focus:ring-2 resize-y ${
+        className={`w-full rounded-lg border bg-white px-3 py-2 text-sm text-slate-800 placeholder:text-slate-400 outline-none transition focus:ring-2 resize-y dark:border-border-strong dark:bg-surface dark:placeholder:text-slate-500 ${
           hasError
             ? "border-danger-600 focus:border-danger-600 focus:ring-danger-100"
-            : "border-slate-300 focus:border-brand-500 focus:ring-brand-100"
+              : "border-slate-300 focus:border-brand-500 focus:ring-brand-100 dark:focus:ring-brand-900"
         } ${className}`}
       />
 

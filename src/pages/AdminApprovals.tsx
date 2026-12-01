@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { CheckCircle2, ClipboardCheck, Search } from "lucide-react";
 import { useAttendance } from "../context/AttendanceContext";
 import {
@@ -29,14 +29,14 @@ export function AdminApprovals() {
     .sort((a, b) => new Date(b.reviewedAt ?? 0).getTime() - new Date(a.reviewedAt ?? 0).getTime());
   const filteredHistory = history.filter((item) => item.name.toLocaleLowerCase().includes(historySearch.trim().toLocaleLowerCase()));
 
-  const refreshApprovals = async () => {
+  const refreshApprovals = useCallback(async () => {
     if (!workspace) return;
     const workflow = await loadCrossWorkspaceExemptionWorkflowData(workspace);
     setExemptions(workflow.exemptions);
     try { setPictureMap(await loadExemptionPictures(workspace)); }
     catch { setPictureMap(new Map()); }
-  };
-  useEffect(() => { void refreshApprovals(); }, [workspace]);
+  }, [workspace]);
+  useEffect(() => { void refreshApprovals(); }, [refreshApprovals]);
 
   const review = async (id: string, status: "approved" | "declined") => {
     const numericId = Number(id);
@@ -121,7 +121,7 @@ export function AdminApprovals() {
                     <ExemptionPictureGallery pictures={pictureMap.get(item.id) ?? []} employeeName={item.name} />
                     {!canReview && <div className="mt-4"><AlertMessage tone="warning" title="Linked late record required" message="This request was created before linked exemptions were introduced. It cannot be reviewed safely until a late record is explicitly linked by an authorized data correction." /></div>}
                     <div className="mt-4 grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto_auto]">
-                      <Input aria-label={`Review remarks for ${item.name}`} placeholder="Review remarks (optional)" value={remarks[item.id] ?? ""} onChange={(event) => setRemarks({ ...remarks, [item.id]: event.target.value })} />
+                      <Input aria-label={`Review remarks for ${item.name}`} placeholder="Review remarks" value={remarks[item.id] ?? ""} onChange={(event) => setRemarks({ ...remarks, [item.id]: event.target.value })} />
                       <Button variant="success" disabled={!canReview || busy === item.id} onClick={() => void review(item.id, "approved")}>Approve</Button>
                       <Button variant="danger" disabled={!canReview || busy === item.id} onClick={() => void review(item.id, "declined")}>Decline</Button>
                     </div>

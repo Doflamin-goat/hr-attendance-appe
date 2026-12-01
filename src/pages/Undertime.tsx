@@ -342,16 +342,17 @@ export function Undertime() {
             />
 
             <div className="space-y-4 mt-5">
-              <SearchableCombobox label="Employee Name" value={employeeName} placeholder="Search active employees" options={activeEmployees.map((employee) => ({ id: employee.id, label: employee.fullName }))} onClear={() => { setEmployeeId(""); setEmployeeName(""); setSourceRecordId(""); }} onSelect={(employee) => { setEmployeeId(employee.id); setEmployeeName(employee.label); setSourceRecordId(""); }} />
+              <SearchableCombobox label="Employee Name" required value={employeeName} placeholder="Search active employees" options={activeEmployees.map((employee) => ({ id: employee.id, label: employee.fullName }))} onClear={() => { setEmployeeId(""); setEmployeeName(""); setSourceRecordId(""); }} onSelect={(employee) => { setEmployeeId(employee.id); setEmployeeName(employee.label); setSourceRecordId(""); }} />
 
               <Input
                 label="Date"
                 type="date"
+                required
                 value={date}
                 onChange={(e) => { setDate(e.target.value); setSourceRecordId(""); }}
               />
 
-              <Select label="Matching Attendance Record" value={sourceRecordId} disabled={!employeeId || !date || matchingAttendanceRecords.length === 0} onChange={(event) => {
+              <Select label="Matching Attendance Record" required value={sourceRecordId} disabled={!employeeId || !date || matchingAttendanceRecords.length === 0} onChange={(event) => {
                 const id = event.target.value;
                 setSourceRecordId(id);
               }}>
@@ -378,6 +379,7 @@ export function Undertime() {
 
               <Textarea
                 label="Reason"
+                required
                 value={reason}
                 onChange={(e) => setReason(e.target.value)}
                 placeholder="Official reason for undertime..."
@@ -385,7 +387,7 @@ export function Undertime() {
               />
 
               <div>
-                <div className="mt-2 space-y-2"><SearchableCombobox label="Add informed person (optional)" placeholder="Search or add a name" options={informedOptions.filter((person) => !informed.includes(person)).map((person) => ({ id: person, label: person }))} onSelect={(person) => setInformed([...informed, person.label])} onCreateCustom={(person) => setInformed([...informed, person])} /><InformedPersonChips people={informed} onRemove={(person) => setInformed(informed.filter((value) => value !== person))} /></div>
+                <div className="mt-2 space-y-2"><SearchableCombobox label="Add informed person" placeholder="Search or add a name" options={informedOptions.filter((person) => !informed.includes(person)).map((person) => ({ id: person, label: person }))} onSelect={(person) => setInformed([...informed, person.label])} onCreateCustom={(person) => setInformed([...informed, person])} /><InformedPersonChips people={informed} onRemove={(person) => setInformed(informed.filter((value) => value !== person))} /></div>
               </div>
 
               <Button
@@ -540,7 +542,7 @@ export function Undertime() {
         <SectionHeader title="Edit System Generated Details" description="Only remarks and informed people can be changed. Attendance data remains system-controlled." />
         <div className="mt-4 space-y-4">
           <Textarea label="Reason / Remarks" required value={editReason} onChange={(event) => setEditReason(event.target.value)} rows={3} />
-          <SearchableCombobox label="Informed person (optional)" placeholder="Search or add a name" options={informedOptions.filter((person) => !editInformed.includes(person)).map((person) => ({ id: person, label: person }))} onSelect={(person) => setEditInformed([...editInformed, person.label])} onCreateCustom={(person) => setEditInformed([...editInformed, person])} />
+          <SearchableCombobox label="Informed person" placeholder="Search or add a name" options={informedOptions.filter((person) => !editInformed.includes(person)).map((person) => ({ id: person, label: person }))} onSelect={(person) => setEditInformed([...editInformed, person.label])} onCreateCustom={(person) => setEditInformed([...editInformed, person])} />
           <InformedPersonChips people={editInformed} onRemove={(person) => setEditInformed(editInformed.filter((item) => item !== person))} />
           <div className="flex justify-end gap-2"><Button variant="secondary" onClick={() => setEditTarget(null)}>Cancel</Button><Button onClick={() => void saveGeneratedEdit()}>Save Details</Button></div>
         </div>

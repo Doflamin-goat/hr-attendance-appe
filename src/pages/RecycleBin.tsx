@@ -15,6 +15,7 @@ import {
 import { useAttendance } from "../context/AttendanceContext";
 import { useAuth } from "../context/AuthContext";
 import { listDeletedServiceEvents, permanentlyDeleteServiceEvent, restoreServiceEvent, type ServiceEvent } from "../services/serviceService";
+import { listDeletedSuspensions, restoreSuspension, suspensionRestoreImpact, type DeletedSuspension } from "../services/suspensionService";
 import { displayOptionalValue } from "../utils/displayValues";
 import {
   PageHeader,
@@ -145,16 +146,37 @@ export function RecycleBin() {
   const [deleteAllBusy, setDeleteAllBusy] = useState(false);
   const [deletedServices, setDeletedServices] = useState<ServiceEvent[]>([]);
   const [serviceBusy, setServiceBusy] = useState<string | null>(null);
+  const [deletedSuspensions, setDeletedSuspensions] = useState<DeletedSuspension[]>([]);
+  const [suspensionBusy, setSuspensionBusy] = useState<string | null>(null);
+  const [suspensionError, setSuspensionError] = useState("");
   const isWaisMainHr = workspace === "WAIS" && hrScope === "MAIN" && role === "HR";
+  const isSuspensionHr = role === "HR" && ((workspace === "APP" && hrScope === "ITC") || (workspace === "WAIS" && hrScope === "MAIN"));
   const hideDeletedBy = isWaisMainHr || (workspace === "APP" && hrScope === "ITC" && role === "HR");
 
   useEffect(() => {
     void loadDeletedAttendanceData();
     if (workspace && role === "HR") void listDeletedServiceEvents(workspace).then(setDeletedServices).catch(() => setDeletedServices([]));
+    if (isSuspensionHr) void listDeletedSuspensions().then(setDeletedSuspensions).catch(() => setDeletedSuspensions([]));
+    else setDeletedSuspensions([]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [workspace, role]);
+  }, [workspace, hrScope, role]);
 
   const refreshDeletedServices = async () => { if (!workspace || role !== "HR") return; setDeletedServices(await listDeletedServiceEvents(workspace)); };
+  const refreshDeletedSuspensions = async () => { if (!isSuspensionHr) return; setDeletedSuspensions(await listDeletedSuspensions()); };
+  const handleSuspensionRestore = async (row: DeletedSuspension) => {
+    setSuspensionError("");
+    const reason = window.prompt("Required reason for restoring this confidential Suspension:")?.trim();
+    if (!reason) return;
+    setSuspensionBusy(row.id);
+    try {
+      const impact = await suspensionRestoreImpact(row.id);
+      const summary = impact.attendance.map(item => `${item.date}: ${item.generated_absences} Absence, ${item.generated_lates} Late, ${item.generated_undertimes} Undertime, ${item.generated_half_days} Half-Day; ${item.source_punches + item.main_punches} punch(es)`).join("\n");
+      if (!window.confirm(`${summary || "No effective dates to reinstate."}\n\nRestore this Suspension and reconcile only these dates?`)) return;
+      await restoreSuspension(row.id, reason, impact);
+      await refreshDeletedSuspensions();
+    } catch (cause) { setSuspensionError(cause instanceof Error ? cause.message : "Could not restore Suspension"); }
+    finally { setSuspensionBusy(null); }
+  };
 
   const handleConfirmRestore = async () => {
     if (!pending || pending.kind !== "restore") return;
@@ -305,7 +327,7 @@ export function RecycleBin() {
         ),
       },
     ],
-    [hideDeletedBy, manualBusyId, manualPending]
+    [hideDeletedBy, isWaisMainHr, manualBusyId, manualPending]
   );
 
   const columns: Column<DeletedUploadedFileRow>[] = useMemo(
@@ -402,7 +424,7 @@ export function RecycleBin() {
         actions={
           <>
             <Badge tone="neutral">
-              {deletedAttendanceCount} item
+              {deletedAttendanceCount} attendance item
               {deletedAttendanceCount === 1 ? "" : "s"} in Trash
             </Badge>
             {deletedAttendanceCount > 0 && (
@@ -498,11 +520,17 @@ export function RecycleBin() {
 
       {role === "HR" && <Card padded={false}><div className="px-5 py-4 border-b border-slate-200"><SectionHeader icon={<ClipboardList className="w-5 h-5" />} iconTone="brand" title="Deleted Service Records" description="Restore or permanently delete soft-deleted Service records." /></div>{deletedServices.length === 0 ? <EmptyState title="No deleted Service records" description="Deleted Service records will appear here." bordered={false} className="py-8" /> : <div className="divide-y divide-slate-100">{deletedServices.map((row) => <div key={row.id} className="flex items-center justify-between gap-4 px-5 py-4"><div className="min-w-0"><p className="font-semibold text-slate-900">{row.serviceRef}</p><p className="truncate text-sm text-slate-600">{row.client || "No client"} / {row.location || "No location"}</p><p className="text-xs text-slate-500">{row.purpose || "No service type"}</p></div><div className="flex shrink-0 gap-2"><Button size="sm" variant="primary" loading={serviceBusy === row.id} onClick={async () => { setServiceBusy(row.id); try { await restoreServiceEvent(row.id, workspace!); await refreshDeletedServices(); } finally { setServiceBusy(null); } }}>Restore</Button><Button size="sm" variant="danger" loading={serviceBusy === row.id} onClick={async () => { setServiceBusy(row.id); try { await permanentlyDeleteServiceEvent(row.id, workspace!); await refreshDeletedServices(); } finally { setServiceBusy(null); } }}>Delete Permanently</Button></div></div>)}</div>}</Card>}
 
+      {isSuspensionHr && <Card padded={false}>
+        <div className="px-5 py-4 border-b border-slate-200 dark:border-border"><SectionHeader icon={<ShieldCheck className="w-5 h-5" />} iconTone="brand" title="Deleted Suspensions" description="Confidential HR records. Restoration checks scope, overlaps and attendance evidence before applying." /></div>
+        {deletedSuspensions.length === 0 ? <EmptyState title="No deleted Suspensions" description="Deleted Suspension records in your HR scope will appear here." bordered={false} className="py-8" /> : <div className="divide-y divide-slate-100 dark:divide-border">{deletedSuspensions.map(row => <div key={row.id} className="flex flex-wrap items-center justify-between gap-3 px-5 py-4"><div className="min-w-0"><p className="font-medium text-slate-900 ">Employee {row.employee_id}</p><p className="text-xs text-slate-600 dark:text-slate-400">{row.reason} · {row.effective_dates?.length ?? 0} effective dates · Moved {formatDeletedAt(row.deleted_at)}</p></div><Button size="sm" variant="primary" loading={suspensionBusy === row.id} disabled={suspensionBusy !== null && suspensionBusy !== row.id} onClick={() => void handleSuspensionRestore(row)} leftIcon={<RotateCcw className="h-3.5 w-3.5" />}>Restore</Button></div>)}</div>}
+        {suspensionError && <p role="alert" className="px-5 pb-4 text-sm text-danger-600">{suspensionError}</p>}
+      </Card>}
+
       <ConfirmModal
         open={deleteAllOpen}
         tone="danger"
         title="Permanently delete all items?"
-        description="This will permanently delete all items currently in your Recycle Bin. This action cannot be undone."
+        description="This permanently deletes the attendance files and HR attendance records in this Recycle Bin. Confidential Suspensions and Service records are excluded."
         confirmLabel="Delete All Permanently"
         loading={deleteAllBusy}
         onConfirm={handleDeleteAll}

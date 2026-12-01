@@ -5,10 +5,10 @@ import { readFileSync } from "node:fs";
 const layout = readFileSync(new URL("../src/components/layout/RootLayout.tsx", import.meta.url), "utf8");
 const styles = readFileSync(new URL("../src/index.css", import.meta.url), "utf8");
 
-test("unread bell has a raised interactive surface, ringing icon, and green unread indicator", () => {
+test("unread bell has a raised interactive surface, ringing icon, and brand-blue unread indicator", () => {
   assert.match(layout, /watts-notification-trigger[^\"]*rounded-full[^\"]*shadow-sm/);
   assert.match(layout, /watts-notification-bell-unread/);
-  assert.match(layout, /bg-emerald-500[\s\S]{0,260}watts-notification-badge-pulse/);
+  assert.match(layout, /bg-brand-600[\s\S]{0,260}watts-notification-badge-pulse/);
   assert.match(styles, /@keyframes watts-notification-bell-ring/);
   assert.match(styles, /@keyframes watts-notification-dot-pulse/);
 });

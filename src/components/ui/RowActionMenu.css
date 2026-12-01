@@ -1,0 +1,3 @@
+.employee-action-menu{animation:employee-menu-in .14s ease-out both}
+@keyframes employee-menu-in{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
+@media(prefers-reduced-motion:reduce){.employee-action-menu{animation:none}}

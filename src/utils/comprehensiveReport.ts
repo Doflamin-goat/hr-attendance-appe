@@ -7,9 +7,20 @@ import { dbTimestampToManilaInput, listServiceEvents } from "../services/service
 import { aggregateServiceAnalytics } from "./serviceAnalytics";
 import { matchServiceProvince, provinceBoundaryName } from "./serviceProvince";
 import { listPaidRestRecords } from "../services/paidRestService";
+import { listSuspensions } from "../services/suspensionService";
+import { offenseLabel, suspensionStatus } from "./suspensionModel";
 import { listDateExemptionRules, loadStagedHalfDays } from "../services/attendanceService";
 import { matchesDateScope } from "./attendanceForms";
 import provincesJson from "../assets/philippines-provinces.geojson?raw";
+
+async function suspensionRowsWhenAvailable() {
+  try { return await listSuspensions(); }
+  catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (/suspensions.*(?:does not exist|not found)|(?:does not exist|not found).*suspensions|schema cache.*suspensions/i.test(message)) return null;
+    throw error;
+  }
+}
 
 type Cell = string | number | Date | null;
 const excelDateValue = (value: string) => {
@@ -22,6 +33,7 @@ const excelTimeValue = (value: string) => {
 };
 type ReportInput = {
   workspace: "APP" | "WAIS";
+  role: "HR" | "Admin" | null;
   exemptions: Exemption[];
   month: string;
   day: string;
@@ -124,15 +136,15 @@ function appendSection(sheet: ExcelJS.Worksheet, startRow: number, title: string
 }
 
 export async function appendComprehensiveReport(workbook: ExcelJS.Workbook, input: ReportInput) {
-  const { workspace, exemptions, month, day, scopeLabel } = input;
+  const { workspace, role, exemptions, month, day, scopeLabel } = input;
   const scope = `${workspace} / ${workspace === "APP" ? "ITC" : "MAIN"} | ${scopeLabel}`;
   const inScope = (date: string) => matchesDateScope(date, month, day);
   const balanceYear = Number((day !== "all" ? day : month !== "all" ? month : String(new Date().getFullYear())).slice(0, 4));
-  const [employees, history, activeLeave, adjustments, vlEntitlements, services, paidRest, halfDays, dateRules] = await Promise.all([
+  const [employees, history, activeLeave, adjustments, vlEntitlements, services, paidRest, halfDays, dateRules, suspensions] = await Promise.all([
     listEmployees(workspace === "APP" ? "ITC" : "MAIN"),
     listLeaveHistoryRequests(workspace), listLeaveRequests(workspace), listEmployeeLeaveAdjustments(workspace),
     listEmployeeVLEntitlements(workspace), listServiceEvents(workspace), listPaidRestRecords(workspace),
-    loadStagedHalfDays(workspace), listDateExemptionRules(workspace),
+    loadStagedHalfDays(workspace), listDateExemptionRules(workspace), role === "HR" ? suspensionRowsWhenAvailable() : Promise.resolve(null),
   ]);
   // Existing list services do not paginate; fail visibly instead of issuing an incomplete report.
   if ([employees, history, activeLeave, adjustments, vlEntitlements, paidRest, halfDays, dateRules].some(items => items.length >= 1000)) {
@@ -199,5 +211,10 @@ export async function appendComprehensiveReport(workbook: ExcelJS.Workbook, inpu
     return [serviceById.get(item.serviceEventId)?.serviceRef ?? "Service unavailable", name(item.employeeId), workspace, serviceById.get(item.serviceEventId)?.client ?? "", item.restDate, item.restStart, item.restEnd, (end[0] * 60 + end[1]) - (start[0] * 60 + start[1]), item.remarks, statusName(item.status)];
   });
   serviceRow = appendSection(serviceSheet, serviceRow, "Paid Rest Summary", [], [], [["Records", paidRestRows.length], ["Active", periodPaidRest.filter(item => item.status === "active").length], ["Cancelled", periodPaidRest.filter(item => item.status === "revoked").length]]);
-  appendSection(serviceSheet, serviceRow, "Paid Rest Records", ["Service Reference", "Employee Name", "Workspace", "Client", "Rest Date", "Rest Start", "Rest End", "Duration Minutes", "Remarks", "Status"], paidRestRows);
+  serviceRow = appendSection(serviceSheet, serviceRow, "Paid Rest Records", ["Service Reference", "Employee Name", "Workspace", "Client", "Rest Date", "Rest Start", "Rest End", "Duration Minutes", "Remarks", "Status"], paidRestRows);
+  if (role === "HR" && suspensions) {
+    const scoped = suspensions.filter(record => record.workspace === workspace && record.dates.some(date => inScope(date.date)));
+    const rows = scoped.map(record => { const person = employeeById.get(record.employeeId); const dates = record.dates.filter(date => date.state === "effective").map(date => date.date).sort(); return [name(record.employeeId), person?.employer ?? workspace, person?.department ?? "", dates.join(", "), offenseLabel(record.offenseNumber), dates.length, suspensionStatus(dates, !dates.length && !!record.cancelledAt), record.memoReference, record.authorizedBy, record.approvedBy] as Cell[]; });
+    appendSection(serviceSheet, serviceRow, "Suspension Records — HR Only", ["Employee", "Company", "Department", "Suspension Dates", "Offense", "Duration (Days)", "Status", "Memo Reference No.", "Authorized By", "Approved By"], rows, [["Records", rows.length]]);
+  }
 }

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ShieldCheck,
   Plus,
@@ -49,12 +49,10 @@ type RestoreTarget = { id: string; name: string; date: string } | null;
 type DeleteTarget = { id: string; name: string; date: string } | null;
 
 function SelectedPicturePreview({ file, onRemove }: { file: File; onRemove: () => void }) {
-  const [previewUrl, setPreviewUrl] = useState("");
+  const [previewUrl] = useState(() => URL.createObjectURL(file));
   useEffect(() => {
-    const url = URL.createObjectURL(file);
-    setPreviewUrl(url);
-    return () => URL.revokeObjectURL(url);
-  }, [file]);
+    return () => URL.revokeObjectURL(previewUrl);
+  }, [previewUrl]);
   return (
     <div className="flex min-w-0 items-center gap-3 rounded-lg border border-slate-200 bg-white p-2">
       <div className="h-12 w-12 shrink-0 overflow-hidden rounded-md bg-slate-100">
@@ -91,7 +89,7 @@ function PictureUploadField({
   };
   return (
     <div>
-      <p className="mb-1 text-sm font-medium text-slate-700">{label} <span className="font-normal text-slate-500">(Optional)</span></p>
+      <p className="mb-1 text-sm font-medium text-slate-700">{label}</p>
       <p className="mb-2 text-xs text-slate-500">Upload up to 3 pictures, max 5 MB each.</p>
       <input
         ref={inputRef}
@@ -163,7 +161,7 @@ export function Exemptions() {
     counts.set(key, (counts.get(key) ?? 0) + 1);
     return counts;
   }, new Map<string, number>()), [matchingLates]);
-  const refreshWorkflowData = async () => { if (workspace) setWorkflowData(await loadCrossWorkspaceExemptionWorkflowData(workspace)); };
+  const refreshWorkflowData = useCallback(async () => { if (workspace) setWorkflowData(await loadCrossWorkspaceExemptionWorkflowData(workspace)); }, [workspace]);
   const handleNewPictureSelection = (files: File[]) => {
     try { const validFiles = addValidatedPictures(files, pictureFiles.length); setPictureFiles((current) => [...current, ...validFiles]); setPictureError(""); }
     catch (error) { setPictureError(error instanceof Error ? error.message : "Could not add these pictures."); }
@@ -175,7 +173,7 @@ export function Exemptions() {
   useEffect(() => {
     const load = async () => { await refreshWorkflowData(); };
     void load();
-  }, [workspace]);
+  }, [refreshWorkflowData]);
   useEffect(() => { if (workspace) void loadExemptionPictures(workspace).then(setPictureMap).catch(() => setPictureMap(new Map())); }, [workspace, exemptions.length]);
   useEffect(() => { if (workspace) void listDateExemptionRules(workspace).then(setDateRules).catch(() => setDateRules([])); }, [workspace]);
   const [feedback, setFeedback] = useState<{
@@ -366,7 +364,7 @@ export function Exemptions() {
               {formData.employeeName && formData.date && matchingLates.length === 0 && <p className="-mt-2 text-xs text-slate-500">No active, unlinked uploaded late record matches this employee and date.</p>}
 
               <fieldset>
-              <div className="space-y-2"><SearchableCombobox label="Add informed person (Optional)" placeholder="Search or add a name" options={informedOptions.filter((person) => !formData.informed.includes(person)).map((person) => ({ id: person, label: person }))} onSelect={(person) => setFormData({ ...formData, informed: [...formData.informed, person.label] })} onCreateCustom={(person) => setFormData({ ...formData, informed: [...formData.informed, person] })} /><InformedPersonChips people={formData.informed} onRemove={(person) => setFormData({ ...formData, informed: formData.informed.filter((value) => value !== person) })} /></div>
+              <div className="space-y-2"><SearchableCombobox label="Add informed person" placeholder="Search or add a name" options={informedOptions.filter((person) => !formData.informed.includes(person)).map((person) => ({ id: person, label: person }))} onSelect={(person) => setFormData({ ...formData, informed: [...formData.informed, person.label] })} onCreateCustom={(person) => setFormData({ ...formData, informed: [...formData.informed, person] })} /><InformedPersonChips people={formData.informed} onRemove={(person) => setFormData({ ...formData, informed: formData.informed.filter((value) => value !== person) })} /></div>
               </fieldset>
 
               <Textarea
@@ -409,7 +407,7 @@ export function Exemptions() {
             </Card>
             <Card>
               <SectionHeader title="Exemption Summary" description={historySearch.trim() ? `Counts for employees matching “${historySearch.trim()}”.` : "Counts for the currently filtered record set."} />
-              <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">{([["Total Requests", exemptionSummary.total, "all"], ["Approved", exemptionSummary.approved, "approved"], ["Declined", exemptionSummary.declined, "declined"], ["Pending", exemptionSummary.pending, "pending"]] as const).map(([label, value, status]) => <button type="button" key={label} onClick={() => setResultsStatus(status)} className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-left transition hover:border-brand-300 hover:bg-brand-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 dark:hover:bg-slate-800"><p className="text-xs text-slate-500">{label}</p><p className="mt-1 text-xl font-semibold text-slate-900">{value}</p></button>)}</div>
+              <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">{([["Total Requests", exemptionSummary.total, "all"], ["Approved", exemptionSummary.approved, "approved"], ["Declined", exemptionSummary.declined, "declined"], ["Pending", exemptionSummary.pending, "pending"]] as const).map(([label, value, status]) => <button type="button" key={label} onClick={() => setResultsStatus(status)} className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-left transition hover:border-brand-300 hover:bg-brand-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 dark:hover:bg-surface-muted"><p className="text-xs text-slate-500">{label}</p><p className="mt-1 text-xl font-semibold text-slate-900">{value}</p></button>)}</div>
             </Card>
           {resultsStatus && <ServiceModal compact compactContent title={`${resultsStatus === "all" ? "All" : resultsStatus === "pending" ? "Pending" : resultsStatus === "approved" ? "Approved" : "Declined"} Exemptions`} subtitle={`${resultExemptions.length} matching record${resultExemptions.length === 1 ? "" : "s"}`} onClose={() => setResultsStatus(null)} suspendEscape={Boolean(deleteTarget || restoreTarget || editTarget)}>
 

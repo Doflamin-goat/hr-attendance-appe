@@ -21,6 +21,7 @@ type Props<T> = {
   dense?: boolean;
   stickyHeader?: boolean;
   maxHeight?: string;
+  rowEntrance?: boolean;
 };
 
 const alignClass = {
@@ -40,6 +41,7 @@ export function DataTable<T>({
   dense = false,
   stickyHeader = false,
   maxHeight,
+  rowEntrance = false,
 }: Props<T>) {
   if (rows.length === 0) {
     return (
@@ -53,7 +55,7 @@ export function DataTable<T>({
     );
   }
 
-  const cellPad = dense ? "px-4 py-2.5" : "px-5 py-3.5";
+  const cellPad = dense ? "px-2.5 py-2" : "px-5 py-3.5";
   const scrollStyle = maxHeight ? { maxHeight } : undefined;
 
   return (
@@ -63,7 +65,7 @@ export function DataTable<T>({
     >
       <table className="w-full table-fixed text-sm border-collapse">
         <thead
-          className={`bg-slate-50 border-y border-slate-200 ${
+          className={`bg-transparent border-b border-dashed border-slate-200 ${
             stickyHeader ? "sticky top-0 z-10" : ""
           }`}
         >
@@ -80,11 +82,12 @@ export function DataTable<T>({
             ))}
           </tr>
         </thead>
-        <tbody className="divide-y divide-slate-100">
+      <tbody>
           {rows.map((row, idx) => (
             <tr
               key={rowKey(row, idx)}
-              className="hover:bg-brand-50/30 transition-colors"
+              className={`hover:bg-brand-50/30 transition-colors ${rowEntrance ? "employee-row-enter" : ""}`}
+              style={rowEntrance ? { animationDelay: `${600 + Math.min(idx * 120, 600)}ms` } : undefined}
             >
               {columns.map((c) => (
                 <td

@@ -321,13 +321,13 @@ test("employee and client ranking modals contain each matching completed Service
 test("analytics and New Service use overlays while reusing the Service record renderer", () => {
   const service = readFileSync(new URL("../src/pages/Service.tsx", import.meta.url), "utf8");
   const modal = readFileSync(new URL("../src/components/ServiceModal.tsx", import.meta.url), "utf8");
-  assert.match(service, /form && canManage && <ServiceModal title=\{editing \? "Edit Service" : "New Service"\}/);
+  assert.match(service, /form && \(canManage \|\| adminAuthorizationOnly\) && <ServiceModal title=\{editing \? "Edit Service" : "New Service"\}/);
   assert.match(service, /resultsView && <ServiceModal title=\{resultsView.title\}/);
   assert.match(service, /renderServiceRows\(resultsView.records\)/);
   assert.doesNotMatch(service, /renderServiceRows\(recordEvents\)/);
   assert.doesNotMatch(service, /Service Records<\/h2>/);
   assert.match(service, /setForm\(null\); setEditing\(null\)/);
-  assert.match(service, /const \[latest\] = await Promise.all\(\[refresh\(\), refreshAttendanceData\(\)\]\)/);
+  assert.match(service, /const \[latest\] = adminAuthorizationOnly \? \[await refresh\(\)\] : await Promise.all\(\[refresh\(\), refreshAttendanceData\(\)\]\)/);
   assert.match(modal, /document.body.style.overflow = "hidden"/);
   assert.match(modal, /event.key === "Escape"/);
   assert.match(modal, /event.key !== "Tab"/);
