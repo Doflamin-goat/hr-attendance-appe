@@ -23,3 +23,13 @@ test("Service submenu exposes both destinations and retains the parent access ch
   assert.match(sidebar, /inert=\{!isServiceOpen\}/);
   assert.match(sidebar, /ml-3\.5 border-l border-slate-200 px-2\.5 py-0\.5/);
 });
+
+test("HR sidebar uses shared groups while retaining role-filtered admin links", () => {
+  assert.match(sidebar, /const hrNavigationGroups = \[\s*\{ label: "Overview", items: navigation\.filter\(\(item\) => \["\/", "\/employees", "\/calendar"\]/);
+  assert.match(sidebar, /label: "Attendance Management", items: navigation\.filter\(\(item\) => \["\/attendance-records", "\/lates", "\/undertime", "\/half-day", "\/absences", "\/exemptions", "\/approvals", "\/absence-records"\]/);
+  assert.match(sidebar, /label: "HR Management", items: navigation\.filter\(\(item\) => \["\/leave", "\/suspension"\]/);
+  assert.match(sidebar, /label: "Service Management"[\s\S]*?label: "Organization"[\s\S]*?label: "System"/);
+  assert.match(sidebar, /const groups = hrScope === "MAIN" \|\| \(hrScope === "ITC" && role === "HR"\) \? hrNavigationGroups : navigationGroups/);
+  assert.match(sidebar, /\(!item\.mainOnly \|\| hrScope === "MAIN"\)/);
+  assert.match(sidebar, /Attendance Records", href: "\/attendance-records"[\s\S]*?mainOnly: true/);
+});

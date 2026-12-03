@@ -23,17 +23,21 @@ test("full file history paginates ten records without changing the source list",
   assert.equal(files.length, 23);
 });
 
-test("Dashboard keeps five-row preview and places clear-all in the full-history modal", () => {
+test("APP preview shows the newest file while WAIS retains the five-file history table", () => {
   const dashboard = readFileSync(new URL("../src/pages/Dashboard.tsx", import.meta.url), "utf8");
-  assert.match(dashboard, /uploadedRows\.slice\(0, 5\)/);
+  const app = dashboard.slice(dashboard.indexOf('{isHr && workspace === "APP" && hrScope === "ITC" ? <DashboardProposalPanels'), dashboard.indexOf('{isHr && workspace === "WAIS" && hrScope === "MAIN" && <>'));
+  const wais = dashboard.slice(dashboard.indexOf('{isHr && workspace === "WAIS" && hrScope === "MAIN" && <>'), dashboard.indexOf('{showFileHistory &&'));
+  assert.match(app, /uploadedRows\[0\]\.fileName/);
+  assert.match(app, /uploadedRows\.length} uploaded file/);
+  assert.doesNotMatch(app, /uploadedRows\.slice\(0, 5\)/);
+  assert.match(wais, /uploadedRows\.slice\(0, 5\)/);
   assert.match(dashboard, /View All History/);
   assert.match(dashboard, /<ServiceModal hideHeaderDivider title="Complete File History"/);
   assert.doesNotMatch(dashboard.slice(dashboard.indexOf("showFileHistory &&"), dashboard.indexOf("{showPendingMemoModal &&")), /compactContent/);
   assert.equal((dashboard.match(/bg-surface px-3 text-sm font-normal text-slate-900/g) ?? []).length, 1);
   assert.match(dashboard, /font-normal text-slate-900">{filteredUploadedRows.length} matching records/);
   assert.match(dashboard, /Clear All History/);
-  const historyCard = dashboard.slice(dashboard.indexOf('title="File History"'), dashboard.indexOf('title="Complete File History"'));
-  assert.doesNotMatch(historyCard, /Clear All History/);
+  assert.doesNotMatch(app, /Clear All History|>Delete<|rows=\{uploadedRows/);
   assert.ok(dashboard.includes('setConfirmState({ kind: "delete-file"'));
   assert.ok(dashboard.includes('setConfirmState({ kind: "clear-all" })'));
   assert.match(dashboard, /row.generated || ""/);

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { employeeDirectoryDistribution, employeePage } from "../src/utils/employeeDirectory.ts";
+import { employeeCompanyDistribution, employeeDirectoryDistribution, employeePage } from "../src/utils/employeeDirectory.ts";
 import { rankComboboxOptions } from "../src/utils/comboboxSearch.ts";
 import { leaveBucketTotals, LEAVE_NORMALIZED_DAY_UNITS } from "../src/utils/leaveRules.ts";
 const root = new URL("../", import.meta.url);
@@ -10,6 +10,13 @@ const emp = (id:string, employer:"APP"|"WAIS"|"WATTS APP"|"M2B", inactive=false)
 test("distribution uses distinct employee IDs and company affiliation",()=>{
   const result=employeeDirectoryDistribution([emp("1","APP"),emp("1","APP"),emp("2","WAIS"),emp("3","M2B"),emp("4","WATTS APP"),emp("5","APP",true)]);
   assert.deepEqual(result,{total:5,app:2,wais:2,inactive:1});
+});
+test("MAIN company distribution uses actual employer names and deduplicated headcount",()=>{
+  assert.deepEqual(employeeCompanyDistribution([emp("1","WATTS APP"),emp("1","WATTS APP"),emp("2","M2B"),emp("3","M2B",true)]), [
+    {name:"M2B",count:1,percentage:33}, {name:"WATTS APP",count:1,percentage:33},
+  ]);
+  assert.deepEqual(employeeCompanyDistribution([]), []);
+  assert.deepEqual(employeeCompanyDistribution([emp("1","WATTS APP"),emp("2","M2B")], 4).map(({percentage})=>percentage), [25,25]);
 });
 test("pagination clamps page after filtering and supports 10/25/50",()=>{
   const rows=Array.from({length:27},(_,i)=>i+1);

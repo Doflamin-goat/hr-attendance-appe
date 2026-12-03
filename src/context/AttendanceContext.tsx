@@ -218,6 +218,7 @@ interface AttendanceState {
   fileName: string;
   uploadedFiles: UploadedAttendanceFile[];
   allLateRecords: LateRecord[];
+  allAdjustedLateRecords: LateRecord[];
   lateRecords: LateRecord[];
   lateSummary: LateSummary[];
   generatedUndertimes: GeneratedUndertime[];
@@ -2229,6 +2230,7 @@ const getTeam = (name: string) => {
         fileName,
         uploadedFiles,
         allLateRecords,
+        allAdjustedLateRecords: adjustedLateRecords,
         lateRecords,
         lateSummary,
         generatedUndertimes,

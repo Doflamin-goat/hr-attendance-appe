@@ -8,6 +8,7 @@ import { millisecondsUntilManilaMidnight } from "../utils/newFeatureBadges";
 import { normalizeEmployeeName } from "../services/employeeService";
 import { filterUploadedHistory, paginateUploadedHistory, sortUploadedHistory } from "../utils/fileHistory";
 import { ServiceModal } from "../components/ServiceModal";
+import { DashboardProposalPanels } from "../components/dashboard/DashboardProposalPanels";
 import { EmployeeAvatar } from "../components/employees/EmployeeAvatar";
 import DragDropUpload, {
   type DragDropUploadHandle,
@@ -81,10 +82,11 @@ type UploadedFileRow = {
   lates: number;
   undertime: number;
   generated: number;
+  status: string;
 };
 
 export function Dashboard() {
-  const { role, hrScope } = useAuth();
+  const { role, hrScope, workspace } = useAuth();
   const isHr = role === "HR";
   const {
     loading: attendanceLoading,
@@ -93,6 +95,7 @@ export function Dashboard() {
     fileName,
     uploadedFiles,
     lateRecords,
+    allAdjustedLateRecords,
     lateSummary,
     absences,
     allExemptions,
@@ -214,7 +217,7 @@ export function Dashboard() {
         uploadedTime: new Date(file.uploadedAt).toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit" }),
         lates: file.lateRecords.length, undertime: file.generatedUndertimes.length,
         generated: daily.length + file.lateRecords.length + file.generatedUndertimes.length,
-        status: daily.some((record) => !record.employeeId) ? "Needs Review" : "Processed" };
+        status: daily.some((record) => !record.employeeId) ? "Needs Review" : "Imported" };
     })), [uploadedFiles, mainDailyAttendance]
   );
   const historyYears = useMemo(() => [...new Set(uploadedRows.map((file) => { const d = new Date(file.uploadedAt); return Number.isFinite(d.getTime()) ? String(d.getFullYear()) : ""; }).filter(Boolean))].sort((a,b) => b.localeCompare(a)), [uploadedRows]);
@@ -451,6 +454,10 @@ export function Dashboard() {
     </div>
   );
 
+  const attentionPanel = <DashboardCard title="Needs Attention" description={`${attentionItems.length} item${attentionItems.length === 1 ? "" : "s"} need attention`} icon={attentionItems.length ? <ShieldAlert size={17}/> : <CheckCircle size={17}/>} iconTone="neutral" padded={false}>
+    {attentionItems.length ? <ul className="divide-y divide-slate-100 dark:divide-border">{attentionItems.map(item => { const Icon = item.icon; return <li key={item.id} className="flex items-center gap-3 px-4 py-3 transition-colors hover:bg-slate-50 dark:hover:bg-surface-muted"><Icon size={16} className="shrink-0 text-slate-500"/><div className="min-w-0 flex-1"><p className="text-xs font-medium text-slate-900">{item.title}</p><p className="mt-0.5 text-[11px] text-slate-500">{item.description}</p></div><Button variant="secondary" size="sm" rightIcon={<ArrowRight size={13}/>} onClick={item.cta.onClick}>{item.cta.label}</Button></li>; })}</ul> : <p className="px-4 pb-4 text-xs text-slate-500">No urgent attendance issues for the selected scope.</p>}
+  </DashboardCard>;
+
   if (isLoading) {
     return (
       <div className="space-y-6">
@@ -459,7 +466,7 @@ export function Dashboard() {
           description="Loading attendance analytics and uploaded records."
           endMeta={scopeChip}
         />
-        <SkeletonStatGrid count={4} />
+        <SkeletonStatGrid count={5} />
         <SkeletonDashboardCard lines={6} />
       </div>
     );
@@ -499,20 +506,20 @@ export function Dashboard() {
         canReset={canResetFilters}
       />
 
-      {hrScope === "MAIN" && selectedDayScope !== "all" && (
+      {workspace === "WAIS" && hrScope === "MAIN" && selectedDayScope !== "all" && (
         <DashboardSection eyebrow="MAIN Office" title="Daily Attendance Summary" description={`${mainDayRecords.length} attendance record${mainDayRecords.length === 1 ? "" : "s"} for ${formatDayLabel(selectedDayScope)}.`}>
-          <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">{[["Present", mainDayRecords.filter((r) => r.employeeId).length], ["Missing Check-Out", mainDayRecords.filter((r) => r.status === "missing_checkout").length], ["Late", mainDayRecords.filter((r) => r.lateMinutes > 0).length], ["Half-Day", mainDayRecords.filter((r) => r.halfDay).length], ["Unmatched", mainDayRecords.filter((r) => r.status === "unmatched_employee").length], ["Complete", mainDayRecords.filter((r) => r.status === "complete").length]].map(([label, value]) => <div key={String(label)} className="rounded-lg border border-slate-200 bg-white p-3"><p className="text-xs text-slate-500">{label}</p><p className="mt-1 text-xl font-semibold text-slate-900">{value}</p></div>)}</div>
+          <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">{[["Present", mainDayRecords.filter((r) => r.employeeId).length], ["Missing Check-Out", mainDayRecords.filter((r) => r.status === "missing_checkout").length], ["Late", mainDayRecords.filter((r) => r.lateMinutes > 0).length], ["Half-Day", mainDayRecords.filter((r) => r.halfDay).length], ["Unmatched", mainDayRecords.filter((r) => r.status === "unmatched_employee").length], ["Complete", mainDayRecords.filter((r) => r.status === "complete").length]].map(([label, value]) => <StatCard key={String(label)} size="sm" label={String(label)} value={Number(value)} tone="brand" className="h-full" />)}</div>
           <div className="min-w-0 overflow-x-auto rounded-xl border border-slate-200 bg-white md:overflow-x-visible">
             <table className="w-full table-fixed text-sm">
-              <thead className="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500"><tr><th className="px-4 py-3">Employee</th><th className="px-4 py-3">Date</th><th className="px-4 py-3">First In</th><th className="px-4 py-3">Last Out</th><th className="px-4 py-3">Check-Out Source</th><th className="px-4 py-3">Status</th></tr></thead>
-              <tbody className="divide-y divide-slate-100">{mainDayRecords.map((record) => <tr key={record.id ?? `${record.rawName}-${record.workDate}`}><td className="px-4 py-3 font-medium text-slate-900">{record.employeeName}</td><td className="px-4 py-3 text-slate-600">{new Date(`${record.workDate}T00:00:00`).toLocaleDateString("en-US")}</td><td className="px-4 py-3 text-slate-600">{record.firstIn ? new Date(`${record.workDate}T${record.firstIn}`).toLocaleTimeString("en-US") : ""}</td><td className="px-4 py-3 text-slate-600">{record.lastOut ? new Date(`${record.workDate}T${record.lastOut}`).toLocaleTimeString("en-US") : ""}</td><td className="px-4 py-3 capitalize text-slate-600">{record.checkoutSource ?? ""}</td><td className="px-4 py-3"><Badge tone={record.status === "complete" ? "success" : record.status === "missing_checkout" ? "warning" : "danger"}>{record.status.replaceAll("_", " ")}</Badge></td></tr>)}</tbody>
+              <thead className="border-b border-dashed border-slate-200 bg-transparent text-left text-xs uppercase tracking-wide text-slate-500"><tr><th className="px-4 py-3">Employee</th><th className="px-4 py-3">Date</th><th className="px-4 py-3">First In</th><th className="px-4 py-3">Last Out</th><th className="px-4 py-3">Check-Out Source</th><th className="px-4 py-3">Status</th></tr></thead>
+              <tbody>{mainDayRecords.map((record) => <tr key={record.id ?? `${record.rawName}-${record.workDate}`} className="transition-colors hover:bg-brand-50/30"><td className="px-4 py-3 font-medium text-slate-900">{record.employeeName}</td><td className="px-4 py-3 text-slate-600">{new Date(`${record.workDate}T00:00:00`).toLocaleDateString("en-US")}</td><td className="px-4 py-3 text-slate-600">{record.firstIn ? new Date(`${record.workDate}T${record.firstIn}`).toLocaleTimeString("en-US") : ""}</td><td className="px-4 py-3 text-slate-600">{record.lastOut ? new Date(`${record.workDate}T${record.lastOut}`).toLocaleTimeString("en-US") : ""}</td><td className="px-4 py-3 capitalize text-slate-600">{record.checkoutSource ?? ""}</td><td className="px-4 py-3"><Badge tone={record.status === "complete" ? "success" : record.status === "missing_checkout" ? "warning" : "danger"}>{record.status.replaceAll("_", " ")}</Badge></td></tr>)}</tbody>
             </table>
           </div>
         </DashboardSection>
       )}
-      {hrScope === "MAIN" && selectedDayScope === "all" && selectedMonthScope !== "all" && <DashboardSection eyebrow="MAIN Office" title={`${formatMonthLabel(selectedMonthScope)} Overview`} description="Monthly totals are summarized here; use Attendance Records for full history."><div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">{[["Attendance Days", new Set(mainMonthRecords.map((r) => r.workDate)).size], ["Present Records", mainMonthRecords.filter((r) => r.employeeId).length], ["Late", mainMonthRecords.filter((r) => r.lateMinutes > 0).length], ["Half-Days", mainMonthRecords.filter((r) => r.halfDay).length], ["Missing Check-Outs", mainMonthRecords.filter((r) => r.status === "missing_checkout").length], ["Unmatched", mainMonthRecords.filter((r) => r.status === "unmatched_employee").length]].map(([label, value]) => <div key={String(label)} className="rounded-lg border border-slate-200 bg-white p-3"><p className="text-xs text-slate-500">{label}</p><p className="mt-1 text-xl font-semibold text-slate-900">{value}</p></div>)}</div><Button className="mt-4" onClick={() => navigate("/attendance-records")}>View Attendance Records</Button></DashboardSection>}
+      {workspace === "WAIS" && hrScope === "MAIN" && selectedDayScope === "all" && selectedMonthScope !== "all" && <DashboardSection eyebrow="MAIN Office" title={`${formatMonthLabel(selectedMonthScope)} Overview`} description="Monthly totals are summarized here; use Attendance Records for full history."><div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">{[["Attendance Days", new Set(mainMonthRecords.map((r) => r.workDate)).size], ["Present Records", mainMonthRecords.filter((r) => r.employeeId).length], ["Late", mainMonthRecords.filter((r) => r.lateMinutes > 0).length], ["Half-Days", mainMonthRecords.filter((r) => r.halfDay).length], ["Missing Check-Outs", mainMonthRecords.filter((r) => r.status === "missing_checkout").length], ["Unmatched", mainMonthRecords.filter((r) => r.status === "unmatched_employee").length]].map(([label, value]) => <StatCard key={String(label)} size="sm" label={String(label)} value={Number(value)} tone="brand" className="h-full" />)}</div><Button className="mt-4" onClick={() => navigate("/attendance-records")}>View Attendance Records</Button></DashboardSection>}
 
-      {isHr && hrScope !== "ITC" && <DashboardSection
+      {isHr && workspace === "WAIS" && hrScope === "MAIN" && <DashboardSection
         eyebrow="Shortcuts"
         title="Quick Actions"
         description="Jump straight to the most common HR tasks."
@@ -547,7 +554,7 @@ export function Dashboard() {
         </div>
       </DashboardSection>}
 
-      <DashboardSection
+      {!(isHr && workspace === "APP" && hrScope === "ITC") && <DashboardSection
         eyebrow="Action Required"
         title="Needs Attention"
         description="Important HR alerts for the current scope."
@@ -620,7 +627,7 @@ export function Dashboard() {
             </ul>
           )}
         </DashboardCard>
-      </DashboardSection>
+      </DashboardSection>}
 
       <DashboardSection
         eyebrow="Overview"
@@ -678,7 +685,21 @@ export function Dashboard() {
         </div>
       </DashboardSection>
 
-      {isHr && <>
+      {isHr && workspace === "APP" && hrScope === "ITC" ? <DashboardProposalPanels key={`${workspace}:${hrScope}`}
+        employees={employees}
+        uploadedFiles={uploadedFiles}
+        lateRecords={allAdjustedLateRecords}
+        onExport={() => { void handleExcelExport(); }}
+        attention={attentionPanel}
+        upload={<DashboardCard icon={<UploadCloud className="h-4.5 w-4.5" />} iconTone="brand" title="Upload Attendance" description="Import daily biometric Excel files. Each upload is stored separately." className="h-full">
+          <DragDropUpload ref={uploadRef} density="compact" onFileSelect={handleDragDropUpload} onInvalidFile={(message) => toast.error("Upload error", message)} />
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3 dark:border-border">
+            <div className="flex min-w-0 items-center gap-2 text-xs text-slate-600">{uploadedRows.length > 0 && <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-700 dark:bg-surface-muted"><FileSpreadsheet size={16}/></span>}<div className="min-w-0">{uploadedRows.length ? <><p className="truncate font-medium text-slate-900" title={uploadedRows[0].fileName}>{uploadedRows[0].fileName}</p><p className="mt-0.5">{uploadedRows[0].uploadedDate} {uploadedRows[0].uploadedTime} | {uploadedRows[0].status}</p></> : <p>No attendance files uploaded yet.</p>}<p className="mt-0.5">{uploadedRows.length} uploaded file{uploadedRows.length === 1 ? "" : "s"}</p></div></div>
+            {uploadedRows.length > 0 && <Button variant="secondary" size="sm" onClick={() => { setHistorySearch(""); setHistoryYear("all"); setHistoryMonth("all"); setHistoryPage(1); setShowFileHistory(true); }}>View All History</Button>}
+          </div>
+        </DashboardCard>}
+      /> : null}
+      {isHr && workspace === "WAIS" && hrScope === "MAIN" && <>
       <DashboardSection
         eyebrow="Data Management"
         title="Imports & Reports"

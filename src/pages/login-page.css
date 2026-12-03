@@ -1,0 +1,82 @@
+.login-page {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  color: var(--color-slate-900);
+}
+.login-page:not(.dark) { background: linear-gradient(112deg, #0d1b32 0%, #102648 34%, #294a73 47%, #d8e4f2 63%, #f8fafc 100%); }
+.login-page.dark { background: linear-gradient(112deg, #08111f 0%, #101e34 38%, #1b2a42 62%, #111827 82%, #0b1220 100%); }
+
+.login-brand-panel {
+  background: transparent;
+}
+
+.login-brand-panel::before,
+.login-brand-panel::after {
+  position: absolute;
+  z-index: -1;
+  content: "";
+  pointer-events: none;
+}
+
+.login-brand-panel::before {
+  inset: 0;
+  background: radial-gradient(ellipse at 20% 76%, rgba(36, 81, 224, 0.24), transparent 56%);
+}
+
+.login-brand-panel::after {
+  width: 24rem;
+  height: 24rem;
+  top: 12%;
+  right: -10rem;
+  border: 1px solid rgba(147, 197, 253, 0.09);
+  border-radius: 50%;
+}
+
+.login-grid {
+  opacity: 0.2;
+  background-image: linear-gradient(rgba(191, 219, 254, 0.1) 1px, transparent 1px), linear-gradient(90deg, rgba(191, 219, 254, 0.1) 1px, transparent 1px);
+  background-size: 44px 44px;
+  mask-image: linear-gradient(135deg, black, transparent 78%);
+}
+
+.login-form-panel {
+  background: transparent;
+}
+
+.login-page::before {
+  position: absolute;
+  z-index: -1;
+  inset: -12%;
+  content: "";
+  pointer-events: none;
+  background: radial-gradient(ellipse at 17% 82%, rgba(79, 125, 210, 0.2), transparent 34%), radial-gradient(ellipse at 79% 10%, rgba(191, 219, 254, 0.22), transparent 38%);
+  animation: login-gradient-drift 26s ease-in-out infinite alternate;
+}
+.login-page.dark::before { background: radial-gradient(ellipse at 17% 82%, rgba(46, 91, 174, 0.16), transparent 34%), radial-gradient(ellipse at 79% 10%, rgba(71, 105, 158, 0.12), transparent 38%); }
+
+.login-float { animation: login-float 6s ease-in-out infinite; }
+.login-float-delay { animation-delay: -1.8s; }
+.login-float-slow { animation-duration: 7.5s; animation-delay: -3.1s; }
+.login-orbit-path { transform-origin: 310px 150px; animation: login-orbit 38s linear infinite; }
+.login-orbit-path-delay { animation-duration: 48s; animation-direction: reverse; }
+.login-form-enter { animation: login-enter 420ms cubic-bezier(.22,.61,.36,1) both; }
+.login-error-enter { animation: login-error-in 220ms ease-out both; }
+.login-invalid { animation: login-shake 280ms ease-in-out; }
+
+@keyframes login-gradient-drift { from { transform: translate3d(-1%, 0, 0) scale(1); } to { transform: translate3d(1%, 1%, 0) scale(1.03); } }
+@keyframes login-float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-7px); } }
+@keyframes login-orbit { to { transform: rotate(360deg); } }
+@keyframes login-enter { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes login-error-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes login-shake { 25% { transform: translateX(-3px); } 75% { transform: translateX(3px); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .login-float, .login-orbit-path, .login-form-enter, .login-error-enter, .login-invalid, .login-page::before { animation: none !important; }
+  .login-page *, .login-page *::before, .login-page *::after { scroll-behavior: auto !important; }
+}
+
+@media (max-width: 1023px) {
+  .login-page:not(.dark) { background: linear-gradient(180deg, #0d1b32 0%, #102648 31%, #294a73 40%, #d8e4f2 52%, #f8fafc 68%); }
+  .login-page.dark { background: linear-gradient(180deg, #08111f 0%, #101e34 34%, #1b2a42 47%, #111827 66%, #0b1220 100%); }
+}

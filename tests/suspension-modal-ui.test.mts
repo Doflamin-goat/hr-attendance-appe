@@ -63,3 +63,19 @@ test("Employees and Suspension share the anchored portal action menu", () => {
   assert.match(menu, /ArrowDown/);
   assert.match(menu, /dark:bg-surface/);
 });
+
+test("Suspension registry groups employee details and uses compact schedule and status styling", () => {
+  const page = read("../src/pages/Suspension.tsx");
+  assert.match(page, /\["Employee", "Suspension Schedule", "Offense", "Duration", "Status", "Actions"\]/);
+  assert.doesNotMatch(page, /\["Employee", "Company", "Suspension Schedule"/);
+  assert.match(page, /person\?\.position, person\?\.employer/);
+  assert.match(page, /dates\.map\(displayDate\)/);
+  assert.match(page, /inline-flex h-6 items-center whitespace-nowrap rounded-md border/);
+  assert.match(page, /displayAsRange/);
+  assert.match(page, /label="Month filter"[\s\S]*label="Year filter"/);
+  assert.match(page, /label === "Actions" \? "text-center"/);
+  assert.match(page, /align-middle text-center"><div className="flex justify-center"><RowActionMenu/);
+  assert.match(page, /statusTextTone\[current\]/);
+  assert.match(page, /\{offenseLabel\(record\.offenseNumber\)\.split\(" "\)\[0\]\}/);
+  assert.match(page, /dark:border-border dark:hover:bg-surface-muted/);
+});

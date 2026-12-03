@@ -1,6 +1,6 @@
 import { useLocation, useNavigate } from "react-router";
 import { rankComboboxOptions } from "../utils/comboboxSearch";
-import { employeeDirectoryDistribution, employeePage } from "../utils/employeeDirectory";
+import { employeeCompanyDistribution, employeeDirectoryDistribution, employeePage } from "../utils/employeeDirectory";
 import "./employees.css";
 import "./employees-refinements.css";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -54,7 +54,10 @@ import { displayOptionalValue } from "../utils/displayValues";
 
 type StatusFilter = "active" | "inactive" | "all";
 type StatusFilterSelection = StatusFilter | "default";
-type WorkspaceFilter = "all" | "APP" | "WAIS" | "WATTS APP" | "M2B";
+type WorkspaceFilter = string;
+
+const companyTones = ["bg-brand-700", "bg-sky-700", "bg-indigo-700", "bg-cyan-700", "bg-violet-700"];
+const companyTone = (name: string) => companyTones[[...name].reduce((hash, char) => hash + char.charCodeAt(0), 0) % companyTones.length];
 
 type EmployeeRow = {
   id: string;
@@ -237,6 +240,17 @@ export default function EmployeesPage() {
   ]);
 
   const { total: totalHeadcount, app: appActiveCount, wais: waisActiveCount, inactive: inactiveEmployeeCount } = employeeDirectoryDistribution(employees);
+  const mainCompanies = useMemo(() => employeeCompanyDistribution(employees, totalHeadcount), [employees, totalHeadcount]);
+  const distributionSegments = hrScope === "MAIN"
+    ? [
+        ...mainCompanies.map((company, index) => ({ label: company.name, count: company.count, tone: companyTone(company.name), filter: company.name, percentage: company.percentage, colorIndex: index + 1 })),
+        ...(inactiveEmployeeCount > 0 ? [{ label: "Inactive", count: inactiveEmployeeCount, tone: "bg-slate-400", filter: "inactive", percentage: totalHeadcount ? Math.round(inactiveEmployeeCount / totalHeadcount * 100) : 0, colorIndex: mainCompanies.length + 1 }] : []),
+      ]
+    : [
+        { label: "APP", count: appActiveCount, tone: "bg-brand-700", filter: "APP", percentage: totalHeadcount ? Math.round(appActiveCount / totalHeadcount * 100) : 0, colorIndex: 1 },
+        { label: "WAIS", count: waisActiveCount, tone: "bg-sky-500", filter: "WAIS", percentage: totalHeadcount ? Math.round(waisActiveCount / totalHeadcount * 100) : 0, colorIndex: 2 },
+        { label: "Inactive", count: inactiveEmployeeCount, tone: "bg-slate-400", filter: "inactive", percentage: totalHeadcount ? Math.round(inactiveEmployeeCount / totalHeadcount * 100) : 0, colorIndex: 3 },
+      ];
   const filteredRows = useMemo(() => {
     const candidates = rows.filter((row) => {
       const effectiveStatusFilter = statusFilter === "default" ? "active" : statusFilter;
@@ -440,13 +454,9 @@ export default function EmployeesPage() {
       <div className={`employee-distribution mb-1 ${distributionHidden ? "is-hidden" : ""}`}>
         <div className="employee-distribution-track">
           <div className="employee-distribution-segments">
-          {[
-            { label: hrScope === "MAIN" ? "WATTS APP" : "APP", count: appActiveCount, tone: "bg-brand-700", filter: hrScope === "MAIN" ? "WATTS APP" : "APP" },
-            { label: hrScope === "MAIN" ? "M2B" : "WAIS", count: waisActiveCount, tone: "bg-sky-500", filter: hrScope === "MAIN" ? "M2B" : "WAIS" },
-            { label: "Inactive", count: inactiveEmployeeCount, tone: "bg-slate-400", filter: "inactive" },
-          ].map((segment, index) => <div key={segment.label} className={`employee-distribution-segment segment-${index+1}`} style={{flexGrow: segment.count || (totalHeadcount === 0 ? 1 : 0), flexBasis: 0}}>
-            <button type="button" title={`${segment.label}: ${segment.count} employees`} aria-label={`Filter ${segment.label}: ${segment.count} employees`} onClick={() => { setStatusFilter(segment.filter === "inactive" ? "inactive" : "active"); setWorkspaceFilter(segment.filter === "inactive" ? "all" : segment.filter as WorkspaceFilter); }} className={`employee-distribution-box ${segment.tone}`}>{segment.count ? `${Math.round(segment.count / totalHeadcount * 100)}%` : ""}</button>
-            <button type="button" title={`${segment.label}: ${segment.count} employees`} onClick={() => { setStatusFilter(segment.filter === "inactive" ? "inactive" : "active"); setWorkspaceFilter(segment.filter === "inactive" ? "all" : segment.filter as WorkspaceFilter); }} className="employee-distribution-label">{segment.label === "WATTS APP" ? "APP" : segment.label}</button>
+          {distributionSegments.map((segment) => <div key={segment.label} className={`employee-distribution-segment segment-${segment.colorIndex}`} style={{flexGrow: segment.count || (totalHeadcount === 0 ? 1 : 0), flexBasis: 0}}>
+            <button type="button" title={`${segment.label}: ${segment.count} employees`} aria-label={`Filter ${segment.label}: ${segment.count} employees`} onClick={() => { setStatusFilter(segment.filter === "inactive" ? "inactive" : "active"); setWorkspaceFilter(segment.filter === "inactive" ? "all" : segment.filter as WorkspaceFilter); }} className={`employee-distribution-box ${segment.tone}`}>{segment.count ? `${segment.percentage}%` : ""}</button>
+            <button type="button" title={`${segment.label}: ${segment.count} employees`} onClick={() => { setStatusFilter(segment.filter === "inactive" ? "inactive" : "active"); setWorkspaceFilter(segment.filter === "inactive" ? "all" : segment.filter as WorkspaceFilter); }} className="employee-distribution-label">{segment.label}</button>
           </div>)}
           </div><div className="employee-distribution-headcount"><button type="button" onClick={() => { setStatusFilter("all"); setWorkspaceFilter("all"); }} className="employee-distribution-headcount-box">{totalHeadcount}</button><span className="employee-distribution-label">Headcount</span></div>
         </div>
@@ -455,7 +465,7 @@ export default function EmployeesPage() {
       <Card padded={false} className="overflow-visible" onClickCapture={() => setRowEntrance(false)} onChangeCapture={() => setRowEntrance(false)}>
         <div className="employee-toolbar flex flex-wrap items-center gap-2 px-5 pb-4 pt-5 xl:flex-nowrap">
           <div className="employee-toolbar-search"><Input type="search" aria-label="Search employee" placeholder="Search employee" value={search} onChange={(e) => setSearch(e.target.value)} leftIcon={<Search className="h-3.5 w-3.5" />} className="h-8 rounded-md text-xs" /></div>
-          <Select aria-label="Company filter" value={workspaceFilter} onChange={(e) => setWorkspaceFilter(e.target.value as WorkspaceFilter)} wrapperClassName="employee-toolbar-select-wrapper" className="employee-toolbar-select" centerChevron><option value="all">All companies</option>{hrScope === "MAIN" ? <><option value="WATTS APP">WATTS APP</option><option value="M2B">M2B</option></> : <><option value="APP">APP</option><option value="WAIS">WAIS</option></>}</Select>
+          <Select aria-label="Company filter" value={workspaceFilter} onChange={(e) => setWorkspaceFilter(e.target.value)} wrapperClassName="employee-toolbar-select-wrapper" className="employee-toolbar-select" centerChevron><option value="all">All companies</option>{hrScope === "MAIN" ? mainCompanies.map((company) => <option key={company.name} value={company.name}>{company.name}</option>) : <><option value="APP">APP</option><option value="WAIS">WAIS</option></>}</Select>
           <Select aria-label="Department filter" value={departmentFilter} onChange={(e) => setDepartmentFilter(e.target.value)} wrapperClassName="employee-toolbar-select-wrapper" className="employee-toolbar-select" centerChevron><option value="all">All departments</option>{distinct("department").map((value)=><option key={value}>{value}</option>)}</Select>
           <Select aria-label="Position filter" value={positionFilter} onChange={(e) => setPositionFilter(e.target.value)} wrapperClassName="employee-toolbar-select-wrapper" className="employee-toolbar-select" centerChevron><option value="all">All positions</option>{distinct("position").map((value)=><option key={value}>{value}</option>)}</Select>
           <Select aria-label="Status filter" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as StatusFilterSelection)} wrapperClassName="employee-toolbar-select-wrapper" className="employee-toolbar-select" centerChevron><option value="default">Status</option><option value="active">Active</option><option value="inactive">Inactive</option><option value="all">All statuses</option></Select>

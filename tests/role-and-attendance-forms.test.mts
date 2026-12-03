@@ -759,8 +759,8 @@ test("MAIN stale-record cleanup uses the authenticated RPC and refreshes shared 
   const page = readFileSync(new URL("../src/pages/AttendanceRecords.tsx", import.meta.url), "utf8");
   const context = readFileSync(new URL("../src/context/AttendanceContext.tsx", import.meta.url), "utf8");
   const service = readFileSync(new URL("../src/services/attendanceService.ts", import.meta.url), "utf8");
-  assert.match(page, /Clean Stale Records/);
-  assert.match(page, /cleanMainStaleRecords/);
+  assert.doesNotMatch(page, /Clean Stale Records|Reconcile Known Mappings|handleCleanStaleRecords/);
+  assert.match(context, /const cleanMainStaleRecords = async/);
   assert.match(context, /hrScope !== "MAIN" \|\| role !== "HR"/);
   assert.match(context, /await reconcileMainActiveUploadRecords\(\)/);
   assert.match(context, /await applyDatabaseData\(false\)/);
@@ -1961,17 +1961,22 @@ test("MAIN Admin can view Attendance Records but cannot use HR actions", () => {
   assert.match(page, /\{canManage && activeModal/);
   assert.match(page, /AttendanceEditDialog/);
   assert.match(page, /openEditor\("checkout", r/);
-  assert.match(page, /Maintenance/);
+  assert.doesNotMatch(page, />Maintenance<|Reconcile Known Mappings|Clean Stale Records/);
 });
 
-test("Admin dashboard gates upload, export, and file history behind the HR role", () => {
+test("Admin dashboard retains export while APP and WAIS uploads and history remain HR-only", () => {
   const dashboard = readFileSync(new URL("../src/pages/Dashboard.tsx", import.meta.url), "utf8");
+  const appPreview = dashboard.slice(dashboard.indexOf('{isHr && workspace === "APP" && hrScope === "ITC" ? <DashboardProposalPanels'), dashboard.indexOf('{isHr && workspace === "WAIS" && hrScope === "MAIN" && <>'));
+  const waisPreview = dashboard.slice(dashboard.indexOf('{isHr && workspace === "WAIS" && hrScope === "MAIN" && <>'), dashboard.indexOf('{showFileHistory &&'));
   assert.match(dashboard, /\{\(isHr \|\| role === "Admin"\) && <Button[\s\S]*?Export Excel/);
-  assert.match(dashboard, /\{isHr && <>[\s\S]*?title="Imports & Reports"[\s\S]*?title="Uploaded Attendance Files"/);
+  assert.match(dashboard, /\{isHr && workspace === "APP" && hrScope === "ITC" \? <DashboardProposalPanels/);
+  assert.match(waisPreview, /title="Imports & Reports"[\s\S]*?title="Upload Attendance"[\s\S]*?title="Export Report"[\s\S]*?title="File History"/);
+  assert.match(appPreview, /title="Upload Attendance"/);
+  assert.doesNotMatch(appPreview, /title="Export Report"|title="File History"/);
   assert.doesNotMatch(dashboard, /label="Files Uploaded"/);
   const pageHeader = dashboard.slice(dashboard.indexOf("<PageHeader"), dashboard.indexOf("<FilterToolbar"));
   assert.doesNotMatch(pageHeader, /Upload Attendance/);
-  assert.match(dashboard, /label: "Upload Attendance"/);
+  assert.match(dashboard, /title="Upload Attendance"/);
   assert.doesNotMatch(dashboard, /title="Supporting Metrics"/);
   assert.match(dashboard, /label="Late"[\s\S]*?value=\{lateRecords\.length\}/);
   assert.match(dashboard, /metricView === "lates" && lateRecords\.map\(\(record\)/);
@@ -2072,9 +2077,13 @@ test("manual attendance mutations are database-first and failures remain visible
 test("File History keeps the six requested columns and protects filenames and actions by role", () => {
   const dashboard = readFileSync(new URL("../src/pages/Dashboard.tsx", import.meta.url), "utf8");
   const columns = dashboard.slice(dashboard.indexOf("const uploadedColumns"), dashboard.indexOf("const scopeChip"));
+  const appPreview = dashboard.slice(dashboard.indexOf('{isHr && workspace === "APP" && hrScope === "ITC" ? <DashboardProposalPanels'), dashboard.indexOf('{isHr && workspace === "WAIS" && hrScope === "MAIN" && <>'));
+  const waisPreview = dashboard.slice(dashboard.indexOf('{isHr && workspace === "WAIS" && hrScope === "MAIN" && <>'), dashboard.indexOf('{showFileHistory &&'));
   for (const header of ["File Name", "Uploaded", "Generated Records", "Lates", "Undertime", "Actions"]) assert.match(columns, new RegExp(`header: "${header}"`));
   assert.match(columns, /render: \(row\) => isHr \?/);
-  assert.match(dashboard, /uploadedRows\.slice\(0, 5\)/);
+  assert.match(appPreview, /uploadedRows\[0\]\.fileName/);
+  assert.doesNotMatch(appPreview, /uploadedRows\.slice\(0, 5\)/);
+  assert.match(waisPreview, /rows=\{uploadedRows\.slice\(0, 5\)\}/);
   assert.match(dashboard, /rows=\{pagedUploadedRows\}/);
 });
 

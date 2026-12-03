@@ -50,6 +50,7 @@ const navigation: NavItem[] = [
   { name: "Dashboard", href: "/", icon: LayoutDashboard },
   { name: "Employees", href: "/employees", icon: Users },
   { name: "Calendar", href: "/calendar", icon: CalendarDays, roles: ["Admin", "HR"], feature: "calendar" },
+  { name: "Attendance Records", href: "/attendance-records", icon: ListChecks, roles: ["Admin", "HR"], mainOnly: true },
   { name: "Late Records", href: "/lates", icon: Clock, roles: ["Admin", "HR"] },
   { name: "Undertime", href: "/undertime", icon: Timer, roles: ["HR"] },
   { name: "Half-Day", href: "/half-day", icon: CalendarRange, roles: ["HR"] },
@@ -57,7 +58,6 @@ const navigation: NavItem[] = [
   { name: "Exemptions", href: "/exemptions", icon: ShieldCheck, roles: ["Admin", "HR"] },
   { name: "Suspension", href: "/suspension", icon: UserRoundX, roles: ["HR"], feature: "suspension" },
   { name: "Leave", href: "/leave", icon: Palmtree, roles: ["HR"] },
-  { name: "Attendance Records", href: "/attendance-records", icon: ListChecks, roles: ["Admin", "HR"], mainOnly: true },
   { name: "Approvals", href: "/approvals", icon: ClipboardCheck, roles: ["Admin"] },
   { name: "Absence Records", href: "/absence-records", icon: UserX, roles: ["Admin"] },
   { name: "Service", href: "/service", icon: BriefcaseBusiness, roles: ["Admin", "HR"] },
@@ -69,6 +69,15 @@ const navigation: NavItem[] = [
 const navigationGroups = [
   { label: "Overview", items: navigation.filter((item) => ["/", "/employees", "/calendar"].includes(item.href)) },
   { label: "Attendance Management", items: navigation.filter((item) => ["/lates", "/undertime", "/half-day", "/absences", "/exemptions", "/suspension", "/leave", "/attendance-records", "/approvals", "/absence-records"].includes(item.href)) },
+  { label: "Service Management", items: navigation.filter((item) => item.href === "/service") },
+  { label: "Organization", items: navigation.filter((item) => item.href === "/departments") },
+  { label: "System", items: navigation.filter((item) => ["/settings", "/recycle-bin"].includes(item.href)) },
+];
+
+const hrNavigationGroups = [
+  { label: "Overview", items: navigation.filter((item) => ["/", "/employees", "/calendar"].includes(item.href)) },
+  { label: "Attendance Management", items: navigation.filter((item) => ["/attendance-records", "/lates", "/undertime", "/half-day", "/absences", "/exemptions", "/approvals", "/absence-records"].includes(item.href)) },
+  { label: "HR Management", items: navigation.filter((item) => ["/leave", "/suspension"].includes(item.href)) },
   { label: "Service Management", items: navigation.filter((item) => item.href === "/service") },
   { label: "Organization", items: navigation.filter((item) => item.href === "/departments") },
   { label: "System", items: navigation.filter((item) => ["/settings", "/recycle-bin"].includes(item.href)) },
@@ -147,6 +156,7 @@ function SidebarContent({
   const [profilePopoverPosition, setProfilePopoverPosition] = useState({ top: 8, left: 72 });
   const onServiceRoute = pathname === "/service" || pathname.startsWith("/service/");
   const [isServiceOpen, setIsServiceOpen] = useState(onServiceRoute);
+  const groups = hrScope === "MAIN" || (hrScope === "ITC" && role === "HR") ? hrNavigationGroups : navigationGroups;
 
   useLayoutEffect(() => {
     if (!profilePopoverOpen || !collapsed) return;
@@ -213,7 +223,7 @@ function SidebarContent({
 
       <nav className="flex-1 overflow-y-auto px-2 py-3">
         <div className="space-y-4">
-          {navigationGroups.map((group) => {
+          {groups.map((group) => {
             const visibleItems = group.items.filter((item) => (!item.roles || (role && item.roles.includes(role))) && (!item.mainOnly || hrScope === "MAIN") );
             if (visibleItems.length === 0) return null;
             return <section key={group.label}>
