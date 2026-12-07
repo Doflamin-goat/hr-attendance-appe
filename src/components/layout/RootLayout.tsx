@@ -27,15 +27,15 @@ import {
   Settings2,
 } from "lucide-react";
 import { Link, Outlet, useLocation } from "react-router";
-import { useAttendance } from "../../context/AttendanceContext";
-import { useAuth } from "../../context/AuthContext";
+import { useAttendance } from "../../context/useAttendance";
+import { useAuth } from "../../context/useAuth";
 import { ThemeToggle } from "../ui";
 import { loadAttendanceNotifications, type AttendanceNotification } from "../../services/notificationService";
 import { WattsIcon } from "../branding/WattsIcon";
 import { approvalNotificationSeenId, hasNewUnreadNotification, notificationBadgeLabel, notificationSeenKey, readSeenNotificationIds, saveSeenNotificationIds, unseenNotificationIds } from "../../utils/notificationAnimation";
 import { featureReleases, type NewFeatureId } from "../../config/featureReleases";
-import { badgeEligibleToday, firstSeenBadge, millisecondsUntilManilaMidnight } from "../../utils/newFeatureBadges";
-import { usePreferences } from "../../context/PreferencesContext";
+import { badgeEligibleToday, firstSeenBadge, millisecondsUntilBadgeExpiry } from "../../utils/newFeatureBadges";
+import { usePreferences } from "../../context/usePreferences";
 
 type NavItem = {
   name: string;
@@ -85,32 +85,22 @@ const hrNavigationGroups = [
 
 function NewFeatureBadge({ featureId, collapsed }: { featureId: NewFeatureId; collapsed: boolean }) {
   const { user } = useAuth();
+  const userId = user?.id ?? null;
   const feature = featureReleases.find((item) => item.id === featureId)!;
-  const badgeRef = useRef<HTMLSpanElement>(null);
   const storage = (() => { try { return window.localStorage; } catch { return null; } })();
-  const [show, setShow] = useState(() => badgeEligibleToday(feature, user?.id ?? null, import.meta.env.DEV, storage));
+  const [show, setShow] = useState(() => badgeEligibleToday(feature, userId, storage));
   useEffect(() => {
-    const update = () => {
-      setShow(badgeEligibleToday(feature, user?.id ?? null, import.meta.env.DEV, storage));
-    };
+    const active = firstSeenBadge(feature, userId, true, storage);
+    const update = () => setShow(active);
     update();
-    const timer = window.setTimeout(update, millisecondsUntilManilaMidnight());
+    if (!active || !userId) return;
+    const timer = window.setTimeout(() => setShow(false), millisecondsUntilBadgeExpiry(feature, userId, storage));
     return () => window.clearTimeout(timer);
-  }, [feature, user?.id, storage]);
-  useEffect(() => {
-    if (!show || !badgeRef.current) return;
-    const observer = new IntersectionObserver((entries) => {
-      if (!entries.some(entry => entry.isIntersecting)) return;
-      setShow(firstSeenBadge(feature,user?.id ?? null,true,import.meta.env.DEV,storage));
-      observer.disconnect();
-    });
-    observer.observe(badgeRef.current);
-    return () => observer.disconnect();
-  }, [show, feature, user?.id, storage]);
+  }, [feature, userId, storage]);
   if (!show) return null;
   return collapsed
-    ? <span ref={badgeRef} aria-label={`${featureId} NEW`} title={`${featureId[0].toUpperCase()}${featureId.slice(1)} · NEW`} className="absolute right-2 top-1.5 h-1.5 w-1.5 rounded-full bg-brand-500" />
-    : <span ref={badgeRef} className="ml-auto shrink-0 rounded bg-brand-50 px-1.5 py-0.5 text-[9px] font-semibold leading-none text-brand-700">NEW</span>;
+    ? <span aria-label={`${featureId} NEW`} title={`${featureId[0].toUpperCase()}${featureId.slice(1)} · NEW`} className="absolute right-2 top-1.5 h-1.5 w-1.5 rounded-full bg-brand-500" />
+    : <span className="ml-auto shrink-0 rounded bg-brand-50 px-1.5 py-0.5 text-[9px] font-semibold leading-none text-brand-700">NEW</span>;
 }
 
 const APP_SHELL_HEADER_HEIGHT = "h-14";
@@ -132,6 +122,8 @@ type SidebarContentProps = {
   workspace: string | null;
   role: "Admin" | "HR" | null;
   hrScope: "ITC" | "MAIN" | null;
+  hasMainAccess: boolean;
+  unifiedAdmin: boolean;
   trashCount: number;
   onSignOut: () => void;
   onNavigate?: () => void;
@@ -143,6 +135,8 @@ function SidebarContent({
   workspace,
   role,
   hrScope,
+  hasMainAccess,
+  unifiedAdmin,
   trashCount,
   onSignOut,
   onNavigate,
@@ -204,7 +198,9 @@ function SidebarContent({
   }, [profilePopoverOpen, collapsed]);
 
   useEffect(() => {
-    if (!collapsed) setProfilePopoverOpen(false);
+    let active = true;
+    queueMicrotask(() => { if (active && !collapsed) setProfilePopoverOpen(false); });
+    return () => { active = false; };
   }, [collapsed]);
 
   return (
@@ -224,7 +220,7 @@ function SidebarContent({
       <nav className="flex-1 overflow-y-auto px-2 py-3">
         <div className="space-y-4">
           {groups.map((group) => {
-            const visibleItems = group.items.filter((item) => (!item.roles || (role && item.roles.includes(role))) && (!item.mainOnly || hrScope === "MAIN") );
+            const visibleItems = group.items.filter((item) => (!item.roles || (role && item.roles.includes(role))) && (!item.mainOnly || hasMainAccess) && !(role === "Admin" && item.href === "/attendance-records"));
             if (visibleItems.length === 0) return null;
             return <section key={group.label}>
               <p aria-hidden={collapsed} className={`watts-sidebar-heading overflow-hidden whitespace-nowrap px-4 text-[10px] font-semibold uppercase tracking-[0.09em] text-slate-400 ${collapsed ? "max-h-0 opacity-0" : "mb-1.5 max-h-5 opacity-100"}`}>{group.label}</p>
@@ -332,10 +328,10 @@ function SidebarContent({
             type="button"
             onClick={() => setProfilePopoverOpen((open) => !open)}
             className={`flex h-9 w-9 flex-none aspect-square shrink-0 items-center justify-center overflow-hidden whitespace-nowrap rounded-full border border-brand-100 bg-brand-50 font-bold leading-none text-brand-700 transition hover:bg-brand-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-2 ${role === "Admin" ? "text-[9px]" : "text-xs"}`}
-            aria-label={`${workspace === "WAIS" ? "Main Office" : workspace === "APP" ? "ITC Plant" : "No workspace"}, ${role ? `${role} access` : "Signed in"}`}
+            aria-label={`${unifiedAdmin ? "All HR Offices" : workspace === "WAIS" ? "Main Office" : workspace === "APP" ? "ITC Plant" : "No workspace"}, ${role ? `${role} access` : "Signed in"}`}
             aria-haspopup="menu"
             aria-expanded={profilePopoverOpen}
-            title={`${workspace === "WAIS" ? "Main Office" : workspace === "APP" ? "ITC Plant" : "No workspace"} profile`}
+            title={`${unifiedAdmin ? "All HR Offices" : workspace === "WAIS" ? "Main Office" : workspace === "APP" ? "ITC Plant" : "No workspace"} profile`}
           >
             {role ?? "?"}
           </button>
@@ -347,7 +343,7 @@ function SidebarContent({
             className="fixed z-[70] w-56 rounded-xl border border-slate-200 bg-white p-3 text-slate-900 shadow-xl dark:border-border dark:bg-surface"
           >
             <div className="px-2 py-1">
-              <p className="truncate text-sm font-semibold">{workspace === "WAIS" ? "Main Office" : workspace === "APP" ? "ITC Plant" : "No workspace"}</p>
+              <p className="truncate text-sm font-semibold">{unifiedAdmin ? "All HR Offices" : workspace === "WAIS" ? "Main Office" : workspace === "APP" ? "ITC Plant" : "No workspace"}</p>
               <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">{role ? `${role} access` : "Signed in"}</p>
             </div>
             <div className="my-2 border-t border-slate-200 dark:border-border" />
@@ -363,12 +359,12 @@ function SidebarContent({
             </button>
           </div>, document.body)}
         </div> : <div className="flex items-center gap-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5">
-          <div className="w-8 h-8 rounded-full bg-brand-50 text-brand-700 border border-brand-100 flex items-center justify-center text-xs font-bold flex-shrink-0">
+          <div className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-brand-100 bg-brand-50 font-bold leading-none text-brand-700 ${role === "Admin" ? "text-[9px] tracking-tight" : "text-xs"}`}>
             {role ?? "?"}
           </div>
           <div className="watts-sidebar-label min-w-0 flex-1 overflow-hidden whitespace-nowrap">
             <p className="text-xs font-semibold text-slate-900 truncate">
-              {workspace === "WAIS" ? "Main Office" : workspace === "APP" ? "ITC Plant" : "No workspace"}
+              {unifiedAdmin ? "All HR Offices" : workspace === "WAIS" ? "Main Office" : workspace === "APP" ? "ITC Plant" : "No workspace"}
             </p>
             <p className="text-[11px] text-slate-500 truncate">
               {role ? `${role} access` : "Signed in"}
@@ -402,10 +398,12 @@ export function RootLayout() {
     exemptions,
   } = useAttendance();
 
-  const { user, workspace, hrScope, role, signOut } = useAuth();
+  const { user, workspace, hrScope, role, adminWorkspaces, adminOffice, signOut } = useAuth();
+  const notificationOffices = useMemo(() => role === "Admin" && adminWorkspaces.length > 1 ? adminWorkspaces : workspace ? [workspace] : [], [role, adminWorkspaces, workspace]);
+  const notificationOfficeKey = notificationOffices.join("+");
   const [attendanceNotifications, setAttendanceNotifications] = useState<AttendanceNotification[]>([]);
   const [loadedNotificationScope, setLoadedNotificationScope] = useState<string | null>(null);
-  const notificationScope = user && role && workspace ? notificationSeenKey(user.id, workspace, role) : null;
+  const notificationScope = user && role && notificationOfficeKey ? notificationSeenKey(user.id, notificationOfficeKey, role) : null;
   const memoReady = Boolean(user && workspace && notificationDataIdentity === `${user.id}:${workspace}`);
   const scopedMemoAlerts = useMemo(() => memoReady ? memoAlerts : [], [memoReady, memoAlerts]);
   const [seenOverride, setSeenOverride] = useState<{ scope: string; ids: Set<string> } | null>(null);
@@ -430,10 +428,10 @@ export function RootLayout() {
     let requestVersion = 0;
     const refresh = () => {
       const version = ++requestVersion;
-      void loadAttendanceNotifications(role, workspace).then((notifications) => {
+      void loadAttendanceNotifications(role, notificationOffices).then((notifications) => {
         if (!active || version !== requestVersion) return;
         setAttendanceNotifications(notifications);
-        setLoadedNotificationScope(notificationSeenKey(user?.id ?? "", workspace, role));
+        setLoadedNotificationScope(notificationSeenKey(user?.id ?? "", notificationOfficeKey, role));
       }).catch(() => {
         // Keep the last successful snapshot so a retry cannot appear newly unread.
       });
@@ -444,7 +442,7 @@ export function RootLayout() {
       active = false;
       window.removeEventListener("attendance-notifications-changed", refresh);
     };
-  }, [role, workspace, user?.id, exemptions]);
+  }, [role, workspace, notificationOfficeKey, notificationOffices, user?.id, exemptions]);
   const [isBellOpen, setIsBellOpen] = useState(false);
   const [isBellMounted, setIsBellMounted] = useState(false);
   const [isBellVisible, setIsBellVisible] = useState(false);
@@ -675,6 +673,8 @@ export function RootLayout() {
           workspace={workspace}
           role={role}
           hrScope={hrScope}
+          hasMainAccess={hrScope === "MAIN" || (role === "Admin" && adminWorkspaces.includes("WAIS") && adminOffice !== "APP")}
+          unifiedAdmin={role === "Admin" && adminWorkspaces.length > 1}
           trashCount={deletedAttendanceCount}
           onSignOut={handleSignOut}
           collapsed={!sidebarExpanded}
@@ -750,6 +750,8 @@ export function RootLayout() {
               workspace={workspace}
               role={role}
               hrScope={hrScope}
+              hasMainAccess={hrScope === "MAIN" || (role === "Admin" && adminWorkspaces.includes("WAIS") && adminOffice !== "APP")}
+              unifiedAdmin={role === "Admin" && adminWorkspaces.length > 1}
               trashCount={deletedAttendanceCount}
               onSignOut={() => {
                 setIsMobileNavOpen(false);

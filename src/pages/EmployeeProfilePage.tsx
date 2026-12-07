@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import { ArrowLeft, CalendarDays, ChevronDown, Mail, MapPin, Pencil, Phone } from "lucide-react";
 import { Link, useLocation, useParams } from "react-router";
-import { useAuth } from "../context/AuthContext";
-import { useEmployees } from "../context/EmployeesContext";
+import { useAuth } from "../context/useAuth";
+import { useAttendance } from "../context/useAttendance";
+import { useEmployees } from "../context/useEmployees";
 import { EmployeeAvatar } from "../components/employees/EmployeeAvatar";
 import { EmployeeFormModal } from "../components/employees/EmployeeFormModal";
 import { AlertMessage, Button } from "../components/ui";
@@ -11,7 +12,7 @@ import { listEmployeeLeaveAdjustments, listEmployeeVLEntitlements, listLeaveHist
 import { formatLeaveNormalizedUnits, formatLeaveRequestDuration, leaveBucketTotals } from "../utils/leaveRules";
 import { getEmployeeProfile, type Employee, type EmployeeInput } from "../services/employeeService";
 import { formatEmployeePhone } from "../utils/employeePhone";
-import { usePreferences } from "../context/PreferencesContext";
+import { usePreferences } from "../context/usePreferences";
 import { formatPreferredDate, formatPreferredTime } from "../utils/displayPreferences";
 import { listSuspensions, type SuspensionRecord } from "../services/suspensionService";
 import { offenseLabel } from "../utils/suspensionModel";
@@ -25,13 +26,14 @@ export default function EmployeeProfilePage() {
   const prettyDate = (value: string | null | undefined) => formatPreferredDate(value, preferences.dateFormat);
   const { id } = useParams();
   const location = useLocation();
-  const { role, hrScope } = useAuth();
+  const { role, hrScope, adminWorkspaces } = useAuth();
+  const { mainDailyAttendance } = useAttendance();
   const { employees, loading, updateEmployee } = useEmployees();
-  const directoryEmployee = employees.find((item) => item.id === id && item.hrScope === hrScope);
+  const directoryEmployee = employees.find((item) => item.id === id && (role === "Admin" || item.hrScope === hrScope));
   const [profile,setProfile] = useState<Employee|null>(null);
   const [profileError,setProfileError] = useState<string|null>(null);
   const employee = profile?.id === directoryEmployee?.id ? profile : directoryEmployee;
-  useEffect(() => { if (!directoryEmployee || !hrScope) return; let current=true; getEmployeeProfile(directoryEmployee.id,hrScope).then((full)=>{if(current)setProfile(full);}).catch((error)=>{if(current)setProfileError(error instanceof Error ? error.message : "Profile unavailable.");}); return ()=>{current=false;}; },[directoryEmployee,hrScope]);
+  useEffect(() => { if (!directoryEmployee) return; let current=true; getEmployeeProfile(directoryEmployee.id,directoryEmployee.hrScope).then((full)=>{if(current)setProfile(full);}).catch((error)=>{if(current)setProfileError(error instanceof Error ? error.message : "Profile unavailable.");}); return ()=>{current=false;}; },[directoryEmployee]);
   const [tab,setTab] = useState<Tab>("Overview");
   const [editing,setEditing] = useState(false);
   const [attendance,setAttendance] = useState<EmployeeAttendanceEntry[]>([]);
@@ -48,6 +50,7 @@ export default function EmployeeProfilePage() {
   const [month,setMonth] = useState("all");
   const [year,setYear] = useState("all");
   const [attendancePage,setAttendancePage] = useState(1);
+  const [attendanceView,setAttendanceView] = useState<"daily"|"exceptions">("daily");
   const [leavePage,setLeavePage] = useState(1);
   const [suspensions,setSuspensions] = useState<SuspensionRecord[]>([]);
   const [suspensionError,setSuspensionError] = useState("");
@@ -55,13 +58,13 @@ export default function EmployeeProfilePage() {
   useEffect(() => {
     if (!employee) return;
     let current=true;
-    setAttendanceLoading(true); setAttendanceError(null);
+    queueMicrotask(()=>{if(current){setAttendanceLoading(true);setAttendanceError(null);}});
     loadEmployeeAttendanceProfile(employee).then((data)=>{if(current)setAttendance(data);}).catch((error)=>{if(current)setAttendanceError(error instanceof Error ? error.message : "Attendance history unavailable.");}).finally(()=>{if(current)setAttendanceLoading(false);});
     return ()=>{current=false;};
   },[employee]);
   useEffect(() => {
     if (!employee) return;
-    let current=true; setLeaveLoading(true); setVlLoading(true); setLeaveError(null);
+    let current=true; queueMicrotask(()=>{if(current){setLeaveLoading(true);setVlLoading(true);setLeaveError(null);}});
     Promise.all([listLeaveHistoryRequests(employee.workspace),listEmployeeLeaveAdjustments(employee.workspace)])
       .then(([all,changes])=>{if(current){setHistory(all.filter((item)=>item.employeeId===employee.id));setAdjustments(changes.filter((item)=>item.employeeId===employee.id));}})
       .catch((error)=>{if(current)setLeaveError(error instanceof Error ? error.message : "Leave history unavailable.");}).finally(()=>{if(current)setLeaveLoading(false);});
@@ -69,6 +72,9 @@ export default function EmployeeProfilePage() {
     return ()=>{current=false;};
   },[employee]);
   const filtered = useMemo(()=>attendance.filter((item)=>(recordType==="all"||item.type===recordType)&&(month==="all"||item.date.slice(5,7)===month)&&(year==="all"||item.date.slice(0,4)===year)),[attendance,recordType,month,year]);
+  const isMainUnified = role === "Admin" && adminWorkspaces.length > 1 && employee?.workspace === "WAIS";
+  const dailyAttendance = useMemo(()=>isMainUnified && employee ? mainDailyAttendance.filter(record=>record.employeeId===employee.id).sort((a,b)=>b.workDate.localeCompare(a.workDate)) : [],[isMainUnified,employee,mainDailyAttendance]);
+  const filteredDaily = dailyAttendance.filter(record=>(month==="all"||record.workDate.slice(5,7)===month)&&(year==="all"||record.workDate.slice(0,4)===year));
   const attendanceTypes=[...new Set(attendance.map((item)=>item.type))].sort();
   const years=[...new Set(attendance.map((item)=>item.date.slice(0,4)))].filter(Boolean).sort().reverse();
   const attendancePages=Math.max(1,Math.ceil(filtered.length/10));
@@ -92,7 +98,8 @@ export default function EmployeeProfilePage() {
       <section className={panel+" min-w-0 overflow-hidden"}><div role="tablist" aria-label="Employee profile" className="flex gap-1 border-b border-slate-200 p-2">{(["Overview","Attendance","Leave",...(role==="HR"?["Suspension" as const]:[])] as Tab[]).map((item)=><button key={item} role="tab" aria-selected={tab===item} onClick={()=>setTab(item)} className={"employee-profile-tab rounded-lg px-4 py-2 text-sm font-medium "+(tab===item?"bg-brand-50 text-brand-700":"text-slate-500 hover:bg-slate-50")}>{item}</button>)}</div>
       <div key={tab} className="employee-tab-content p-4 sm:p-5">{tab==="Overview"&&<><h2 className="mb-3 font-semibold text-slate-900">Employment Information</h2><div className="grid gap-x-6 sm:grid-cols-2">{info("Company",employee.employer)}{info("Department",display(employee.department))}{info("Position",display(employee.position))}{info("Start Date",prettyDate(employee.startDate))}</div></>}
       {tab==="Suspension"&&role==="HR"&&<div><h2 className="font-semibold text-slate-900">Suspension History</h2>{suspensionError&&<p role="alert" className="mt-3 text-sm text-danger-600">{suspensionError}</p>}{!suspensionError&&suspensions.length===0&&<p className="mt-3 text-sm text-slate-500">No Suspension history for this employee.</p>}<div className="mt-3 space-y-2">{suspensions.map(record=><div key={record.id} className="rounded-xl border border-slate-200 p-3 text-sm dark:border-border"><div className="flex flex-wrap items-center justify-between gap-2"><strong className="text-slate-900">{record.dates.filter(date=>date.state==="effective").map(date=>prettyDate(date.date)).join(", ")}</strong><span className="rounded-full bg-brand-50 px-2 py-0.5 text-xs text-brand-700">{record.status}</span></div><p className="mt-1 text-slate-600">{offenseLabel(record.offenseNumber)} · {record.dates.filter(date=>date.state==="effective").length} days</p><Link to="/suspension" className="mt-2 inline-block text-xs font-medium text-brand-700">View Details →</Link></div>)}</div></div>}
-      {tab==="Attendance"&&<><h2 className="font-semibold text-slate-900">Attendance</h2><p className="mt-1 text-xs text-slate-500">Verified records linked to this employee ID. Read-only.</p>{attendanceError&&<AlertMessage tone="error" message={attendanceError}/>}<div className="mt-4 flex flex-wrap gap-2">{attendanceTypes.map((type)=><button key={type} onClick={()=>{setRecordType(type);setAttendancePage(1);}} className="rounded-lg border border-slate-200 px-3 py-2 text-left text-xs text-slate-600 hover:border-brand-500"><strong className="block text-base text-slate-900">{attendance.filter((item)=>item.type===type).length}</strong>{type}</button>)}</div><div className="mt-4 grid gap-2 sm:grid-cols-3">{[
+            {tab==="Attendance" && isMainUnified && <div className="mt-1 inline-flex gap-1 rounded-lg border border-slate-200 p-1" role="group" aria-label="Attendance view"><button type="button" aria-pressed={attendanceView==="daily"} onClick={()=>setAttendanceView("daily")} className={`rounded-md px-3 py-1.5 text-xs font-medium ${attendanceView==="daily"?"bg-brand-600 text-white":"text-slate-600 hover:bg-slate-50"}`}>Daily Attendance</button><button type="button" aria-pressed={attendanceView==="exceptions"} onClick={()=>setAttendanceView("exceptions")} className={`rounded-md px-3 py-1.5 text-xs font-medium ${attendanceView==="exceptions"?"bg-brand-600 text-white":"text-slate-600 hover:bg-slate-50"}`}>Attendance Exceptions</button></div>}
+      {tab==="Attendance" && isMainUnified && attendanceView==="daily" && <div className="mt-4"><h2 className="font-semibold text-slate-900">Daily Attendance</h2><p className="mt-1 text-xs text-slate-500">Verified MAIN daily records linked to this employee ID. Read-only.</p><div className="mt-4 flex gap-2"><div className="employee-filter-wrap"><select aria-label="Daily Attendance Month" value={month} onChange={e=>setMonth(e.target.value)} className="employee-filter"><option value="all">All Months</option>{Array.from({length:12},(_,i)=>String(i+1).padStart(2,"0")).map(m=><option key={m} value={m}>{new Date(2020,Number(m)-1).toLocaleString("en-US",{month:"long"})}</option>)}</select><ChevronDown className="employee-filter-chevron"/></div><div className="employee-filter-wrap"><select aria-label="Daily Attendance Year" value={year} onChange={e=>setYear(e.target.value)} className="employee-filter"><option value="all">All Years</option>{[...new Set(dailyAttendance.map(r=>r.workDate.slice(0,4)))].sort().reverse().map(y=><option key={y}>{y}</option>)}</select><ChevronDown className="employee-filter-chevron"/></div></div><div className="mt-4 overflow-x-auto"><table className="w-full min-w-[650px] text-left text-xs"><thead><tr className="border-b border-slate-200 text-slate-500">{["Date","First In","Last Out","Status"].map(h=><th key={h} className="px-2 py-2 font-semibold">{h}</th>)}</tr></thead><tbody>{filteredDaily.map(record=><tr key={record.id ?? `${record.employeeId}:${record.workDate}`} className="border-b border-slate-100 text-slate-700"><td className="px-2 py-3">{prettyDate(record.workDate)}</td><td className="px-2 py-3">{formatPreferredTime(record.firstIn,preferences.timeFormat)}</td><td className="px-2 py-3">{formatPreferredTime(record.lastOut,preferences.timeFormat)}</td><td className="px-2 py-3">{record.status === "missing_checkout" ? "Missing Checkout" : record.status === "unmatched_employee" ? "Unmatched Employee" : "Complete"}</td></tr>)}</tbody></table>{!filteredDaily.length&&<p className="py-8 text-center text-sm text-slate-500">No verified daily attendance for this selection.</p>}</div></div>}      {tab==="Attendance"&&(!isMainUnified || attendanceView==="exceptions")&&<><h2 className="font-semibold text-slate-900">Attendance</h2><p className="mt-1 text-xs text-slate-500">Verified records linked to this employee ID. Read-only.</p>{attendanceError&&<AlertMessage tone="error" message={attendanceError}/>}<div className="mt-4 flex flex-wrap gap-2">{attendanceTypes.map((type)=><button key={type} onClick={()=>{setRecordType(type);setAttendancePage(1);}} className="rounded-lg border border-slate-200 px-3 py-2 text-left text-xs text-slate-600 hover:border-brand-500"><strong className="block text-base text-slate-900">{attendance.filter((item)=>item.type===type).length}</strong>{type}</button>)}</div><div className="mt-4 grid gap-2 sm:grid-cols-3">{[
         <div className="employee-filter-wrap" key="type"><select aria-label="Attendance record type" value={recordType} onChange={(e)=>{setRecordType(e.target.value);setAttendancePage(1);}} className="employee-filter"><option value="all">All records</option>{attendanceTypes.map(type=><option key={type}>{type}</option>)}</select><ChevronDown aria-hidden="true" className="employee-filter-chevron"/></div>,
         <div className="employee-filter-wrap" key="month"><select aria-label="Attendance month" value={month} onChange={(e)=>{setMonth(e.target.value);setAttendancePage(1);}} className="employee-filter"><option value="all">All months</option>{Array.from({length:12},(_,i)=>String(i+1).padStart(2,"0")).map(m=><option key={m} value={m}>{new Date(2020,Number(m)-1).toLocaleString("en-US",{month:"long"})}</option>)}</select><ChevronDown aria-hidden="true" className="employee-filter-chevron"/></div>,
         <div className="employee-filter-wrap" key="year"><select aria-label="Attendance year" value={year} onChange={(e)=>{setYear(e.target.value);setAttendancePage(1);}} className="employee-filter"><option value="all">All years</option>{years.map(y=><option key={y}>{y}</option>)}</select><ChevronDown aria-hidden="true" className="employee-filter-chevron"/></div>

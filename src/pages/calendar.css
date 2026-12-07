@@ -13,7 +13,7 @@
 @media(max-width:800px){.cal-page{padding:18px 12px 36px}.cal-toolbar{flex-wrap:wrap}.cal-navigation h2{font-size:13px;margin-left:5px}.cal-day{min-height:92px;padding:3px}.cal-month{padding:0 5px 8px}.cal-weekdays,.cal-month-grid{gap:2px}.cal-event{font-size:9px;padding:2px}.cal-day-number{font-size:10px}.cal-month-grid{grid-auto-rows:minmax(92px,1fr)}.cal-agenda-meta{max-width:85px}.cal-page-header h1{font-size:21px}}
 @media(max-width:520px){.cal-page-header{align-items:center}.cal-navigation{flex-wrap:wrap}.cal-navigation h2{width:100%;margin:6px 0 0}.cal-month-grid{gap:1px}.cal-day{min-height:76px}.cal-month-grid{grid-auto-rows:minmax(76px,1fr)}.cal-day .cal-event{min-height:15px}.cal-day .cal-event-text{font-size:8px}.cal-day .cal-dot{width:6px;height:6px}.cal-fields{grid-template-columns:1fr}.cal-fields label{grid-column:1/-1}.cal-dialog{max-height:92vh}}
 @media(prefers-reduced-motion:reduce){.cal-page *{animation:none!important;transition:none!important}}
-.cal-day.today .cal-day-number,.cal-week-head button.today{background:var(--color-brand-600);color:#fff}
+.cal-day.today .cal-day-number,.cal-week-head button.today{background:var(--color-brand-600);color:var(--color-on-brand)}
 .dark .cal-leave{--cal-color:#86a8ff}.dark .cal-service{--cal-color:#ffac5a}.dark .cal-birthday{--cal-color:#ff85bd}.dark .cal-meeting{--cal-color:#a5a0ff}.dark .cal-interview{--cal-color:#c58bff}.dark .cal-company-event{--cal-color:#6dd594}.dark .cal-holiday{--cal-color:#ff8585}
 
 .cal-navigation{gap:6px}

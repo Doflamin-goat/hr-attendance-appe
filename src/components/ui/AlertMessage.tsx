@@ -23,7 +23,7 @@ const tones: Record<
   error: {
     wrap: "border-danger-100 bg-danger-50 text-danger-700",
     icon: <AlertCircle className="w-5 h-5 mt-0.5 flex-shrink-0" />,
-    defaultTitle: "Something went wrong",
+    defaultTitle: "Action not completed",
   },
   warning: {
     wrap: "border-warning-100 bg-warning-50 text-warning-700",

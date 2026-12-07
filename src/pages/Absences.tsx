@@ -1,15 +1,18 @@
 import { useEffect, useMemo, useState } from "react";
-import { useAttendance } from "../context/AttendanceContext";
+import { useAttendance } from "../context/useAttendance";
 import { MainMoveToService } from "../components/attendance/MainMoveToService";
-import { useEmployees } from "../context/EmployeesContext";
+import { useEmployees } from "../context/useEmployees";
 import { EmployeeAvatar } from "../components/employees/EmployeeAvatar";
 import { EmployeeFilterCombobox } from "../components/employees/EmployeeFilterCombobox";
-import { useAuth } from "../context/AuthContext";
+import { useAuth } from "../context/useAuth";
+import { AdminOfficeFilter } from "../components/ui/AdminOfficeFilter";
+import { activeAdminOffices } from "../components/ui/activeAdminOffices";
 import { UserX, Plus, Trash2, Search, Pencil, SlidersHorizontal } from "lucide-react";
 import { loadCrossWorkspaceAbsences } from "../services/attendanceService";
 import { listLeaveRequests, type LeaveRequest } from "../services/leaveService";
 import { matchesDateScope } from "../utils/attendanceForms";
 import { informedPeopleForScope } from "../utils/informedPeople";
+import { operationError } from "../utils/operationFeedback";
 import { displayAttendanceCount } from "../utils/displayValues";
 import { InformedPersonChips } from "../components/attendance/InformedPersonChips";
 import type { AbsentRecord } from "../context/AttendanceContext";
@@ -51,7 +54,7 @@ function formatMonthLabel(monthKey: string) {
 type DeleteTarget = { id: string; name: string; date: string } | null;
 
 export function Absences({ readOnly = false }: { readOnly?: boolean }) {
-  const { workspace, hrScope } = useAuth();
+  const { workspace, hrScope, role, adminWorkspaces, adminOffice } = useAuth();
   const {
     loading,
     absences,
@@ -92,8 +95,10 @@ export function Absences({ readOnly = false }: { readOnly?: boolean }) {
   useEffect(() => {
     if (!readOnly) return;
     if (!workspace) return;
-    void loadCrossWorkspaceAbsences(workspace).then(setAdminAbsences).catch((error) => setFeedback({ type: "error", message: error instanceof Error ? error.message : "Could not load absence records." })).finally(() => setAdminLoading(false));
-  }, [readOnly, workspace]);
+    const offices = activeAdminOffices(role === "Admin" ? adminWorkspaces : [workspace], role === "Admin" ? adminOffice : workspace);
+    void Promise.all(offices.map(loadCrossWorkspaceAbsences)).then((rows) => setAdminAbsences(rows.flat()))
+      .catch((error) => setFeedback({ type: "error", message: operationError(error, "load Absence records") })).finally(() => setAdminLoading(false));
+  }, [readOnly, workspace, role, adminWorkspaces, adminOffice]);
   const sourceAbsences = readOnly ? adminAbsences : absences;
 
   const monthOptions = useMemo(() => {
@@ -149,7 +154,7 @@ export function Absences({ readOnly = false }: { readOnly?: boolean }) {
     setFeedback(null);
 
     if (coveringLeave) {
-      setFeedback({ type: "error", message: `Cannot mark ${formData.name} absent on ${formData.date}. A ${coveringLeave.status} ${coveringLeave.leaveType} Leave already covers this period.` });
+      setFeedback({ type: "error", message: `Absence cannot be saved for ${formData.date}: an ${coveringLeave.status} ${coveringLeave.leaveType} Leave already covers this date. Review the Leave record before making an attendance correction.` });
       return;
     }
 
@@ -223,6 +228,7 @@ export function Absences({ readOnly = false }: { readOnly?: boolean }) {
       <PageHeader
         title="Absence Records"
         description={readOnly ? "Read-only employee absence history across available records." : "Add absences and review employee history."}
+        actions={readOnly ? <AdminOfficeFilter /> : undefined}
       />
       {readOnly && feedback && <AlertMessage tone={feedback.type} message={feedback.message} onDismiss={() => setFeedback(null)} />}
 
@@ -259,6 +265,7 @@ export function Absences({ readOnly = false }: { readOnly?: boolean }) {
               <div className="mt-4">
                 <AlertMessage
                   tone={feedback.type}
+                  title={feedback.type === "error" ? "Absence not saved" : "Absence saved"}
                   message={feedback.message}
                   onDismiss={() => setFeedback(null)}
                 />
@@ -391,6 +398,7 @@ export function Absences({ readOnly = false }: { readOnly?: boolean }) {
                           <p className="text-sm font-semibold text-slate-900 truncate">
                             {record.name}
                           </p>
+                          {readOnly && adminWorkspaces.length > 1 && record.workspace && <p className="text-xs text-slate-500">{record.workspace === "WAIS" ? "Main Office" : "ITC Plant"}</p>}
                           <p className="text-xs text-slate-500 mt-0.5">
                             {getSafeDate(record.date).toLocaleDateString(
                               "en-US"

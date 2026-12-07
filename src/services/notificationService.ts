@@ -4,11 +4,13 @@ import { supabase } from "../lib/supabase";
 export type AttendanceNotification = { id: string; audience: AppRole; status: "pending" | "approved" | "declined" | "rejected" | "restored"; title: string; employeeName: string; workDate: string; lateTime: string; createdAt: string };
 
 /** Derived inbox: no notification table, trigger, realtime subscription, or read state. */
-export async function loadAttendanceNotifications(role: AppRole, workspace: string | null): Promise<AttendanceNotification[]> {
+export async function loadAttendanceNotifications(role: AppRole, workspace: string | string[] | null): Promise<AttendanceNotification[]> {
   if (!supabase || !workspace) return [];
+  const offices = Array.isArray(workspace) ? workspace : [workspace];
+  if (!offices.length) return [];
   const { data: userData } = await supabase.auth.getUser();
   if (!userData.user) return [];
-  let query = supabase.from("exemptions").select("id, employee_name, work_date, approval_status, submitted_by, submitted_at, reviewed_at, late_record_id, late_restored_at").eq("workspace", workspace).eq("is_deleted", false);
+  let query = supabase.from("exemptions").select("id, workspace, employee_name, work_date, approval_status, submitted_by, submitted_at, reviewed_at, late_record_id, late_restored_at").in("workspace", offices).eq("is_deleted", false);
   if (role === "Admin") query = query.eq("approval_status", "pending");
   else {
     query = query.eq("submitted_by", userData.user.id).in("approval_status", ["approved", "declined"]);
@@ -24,10 +26,10 @@ export async function loadAttendanceNotifications(role: AppRole, workspace: stri
     const status = restored ? "restored" : item.approval_status as AttendanceNotification["status"];
     return { id: `exemption-${item.id}`, audience: role, status,
       title: restored ? "Late Record Restored" : role === "Admin" ? "Exemption needs approval" : item.approval_status === "approved" ? "Exemption approved" : "Exemption declined",
-      employeeName: item.employee_name, workDate: item.work_date, lateTime: lateTimes.get(String(item.late_record_id)) ?? "Not recorded",
+      employeeName: `${item.employee_name} · ${item.workspace === "WAIS" ? "Main Office" : "ITC Plant"}`, workDate: item.work_date, lateTime: lateTimes.get(String(item.late_record_id)) ?? "Not recorded",
       createdAt: item.late_restored_at ?? item.reviewed_at ?? item.submitted_at ?? "" };
   });
-  let leaveQuery = supabase.from("leave_requests").select("id, employee_name, leave_date, start_time, end_time, status, submitted_by, submitted_at, reviewed_at").eq("workspace", workspace).eq("is_deleted", false);
+  let leaveQuery = supabase.from("leave_requests").select("id, workspace, employee_name, leave_date, start_time, end_time, status, submitted_by, submitted_at, reviewed_at").in("workspace", offices).eq("is_deleted", false);
   if (role === "Admin") leaveQuery = leaveQuery.eq("status", "pending");
   else leaveQuery = leaveQuery.eq("submitted_by", userData.user.id).in("status", ["approved", "rejected"]);
   const leaveResult = await leaveQuery.order(role === "Admin" ? "submitted_at" : "reviewed_at", { ascending: false });

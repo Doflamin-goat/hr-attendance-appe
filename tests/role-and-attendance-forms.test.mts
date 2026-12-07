@@ -36,7 +36,8 @@ test("exemption evidence upload and gallery viewer remain scoped, accessible, an
   assert.match(page, /editPictures\.length \+ editFiles\.length >= 3/);
   assert.match(page, /for \(const picture of \(pictureMap\.get\(editTarget\.id\) \?\? \[\]\)\.filter/);
   assert.match(page, /loadExemptionPictures\(workspace\)/);
-  assert.match(approvals, /loadExemptionPictures\(workspace\)/);
+  assert.match(approvals, /const scopes = activeAdminOffices\(adminWorkspaces, adminOffice\)/);
+  assert.match(approvals, /Promise\.all\(scopes\.map\(\(office\) => loadExemptionPictures\(office\)/);
   assert.equal((approvals.match(/<ExemptionPictureGallery /g) ?? []).length, 2, "pending and history cards both render the shared gallery");
   assert.match(approvals, /Approve All Pending/);
   assert.match(approvals, /reviewStagedExemption\(numericId, status/);
@@ -1011,7 +1012,7 @@ test("leave registry starts from active employees and opens real request history
   const modal = readFileSync(new URL("../src/components/leave/LeaveHistoryModal.tsx", import.meta.url), "utf8");
   assert.match(page, /employees=\{activeEmployees\}/);
   assert.match(page, /canEditAdjustments/);
-  assert.match(admin, /employees=\{activeEmployees\}/);
+  assert.match(admin, /employees=\{activeEmployees\.filter\(\(employee\) => activeAdminOffices\(adminWorkspaces, adminOffice\)\.includes\(employee\.workspace\)\)\}/);
   assert.doesNotMatch(admin, /canEditAdjustments/);
   assert.match(registry, /employees\.filter/);
   assert.match(registry, /selectedHistory = historyRequests\.filter\(\(item\) => item\.employeeId === selectedId\)/);
@@ -1024,7 +1025,7 @@ test("leave registry starts from active employees and opens real request history
   assert.doesNotMatch(historyQuery, /\.eq\("is_deleted"|\.eq\("status"|leave_type/);
   assert.match(service, /leaveType: row\.leave_type === "VL" \? "VL" : "SIL"/);
   assert.match(page, /setHistoryRequests\(allHistory\);[\s\S]*?try \{[\s\S]*?listEmployeeVLEntitlements\(workspace\)/);
-  assert.match(admin, /setHistoryRequests\(allHistory\);[\s\S]*?try \{[\s\S]*?listEmployeeVLEntitlements\(workspace\)/);
+  assert.match(admin, /setHistoryRequests\(allHistory\.flat\(\)\);[\s\S]*?try \{[\s\S]*?Promise\.all\(offices\.map\(listEmployeeVLEntitlements\)\)/);
   assert.match(registry, /vlEntitlementsUnavailable \? <span[^>]*>Unavailable<\/span>/);
   assert.match(registry, /employee\.employer/);
   assert.doesNotMatch(registry, />Prior Used Leave</);
@@ -1236,7 +1237,7 @@ test("leave cancellation, approved removal, and active duplicate protection are 
   const service = readFileSync(new URL("../src/services/leaveService.ts", import.meta.url), "utf8");
   const migration = readFileSync(new URL("../supabase/migrations/017_leave_requests.sql", import.meta.url), "utf8");
   assert.match(page, /item\.status === "pending" \|\| item\.status === "approved"/);
-  assert.match(page, /An active leave request already exists for this employee on this date/);
+  assert.match(page, /A \$\{existingLeave\.status\} \$\{existingLeave\.leaveType\} Leave already exists for \$\{form\.date\}/);
   assert.match(service, /rpc\("cancel_pending_leave_request"/);
   assert.match(service, /rpc\("remove_leave_request"/);
   assert.match(migration, /unique index if not exists leave_requests_active_employee_date_uidx/);
@@ -1268,9 +1269,9 @@ test("leave migration enforces role review, pending-only approval, and derived b
   assert.match(migration, /where id=x\.employee_id for update/);
 });
 
-test("login account choices use the four existing account emails", () => {
-  assert.deepEqual(LOGIN_ACCOUNTS.map((account) => account.label), ["APP HR", "APP Admin", "WAIS HR", "WAIS Admin"]);
-  assert.deepEqual(LOGIN_ACCOUNTS.map((account) => account.email), ["app@attendance.local", "app.admin@attendance.local", "wais@attendance.local", "wais.admin@attendance.local"]);
+test("login account choices retain both HR accounts and map Admin to APP Admin", () => {
+  assert.deepEqual(LOGIN_ACCOUNTS.map((account) => account.label), ["ADMIN", "APP HR", "WAIS HR"]);
+  assert.deepEqual(LOGIN_ACCOUNTS.map((account) => account.email), ["app.admin@attendance.local", "app@attendance.local", "wais@attendance.local"]);
 });
 
 test("Admin routes exclude HR entry and approval actions are Admin-only", () => {
@@ -1723,7 +1724,9 @@ test("employee ownership separates employer from HR scope and seeds MAIN safely"
   assert.match(migration, /'M-5009402','Aquino, Armando Lantay','M2B'/);
   assert.match(migration, /source_regular_year,position/);
   assert.match(migration, /null::date,null::date,1994/);
-  assert.match(employees, /listEmployees\(hrScope\)/);
+  assert.match(employees, /: \[hrScope\]/);
+  assert.match(employees, /adminWorkspaces\.map\(\(office\) => office === "APP" \? "ITC" as const : "MAIN" as const\)/);
+  assert.match(employees, /Promise\.all\(scopes\.map\(listEmployees\)\)/);
   assert.match(service, /\.eq\("hr_scope", hrScope\)/);
   assert.match(service, /workspace: input\.hrScope === "MAIN" \? "WAIS" : "APP"/);
 });
@@ -1737,7 +1740,8 @@ test("WAIS and APP workflow reads are scoped before approval", () => {
   assert.match(attendance, /loadCrossWorkspaceAbsences\(workspace: Workspace\)/);
   assert.match(leave, /listLeaveRequests\(workspace: Workspace\)/);
   assert.match(leave, /listEmployeeLeaveAdjustments\(workspace: Workspace\)/);
-  assert.match(notifications, /\.eq\("workspace", workspace\)/);
+  assert.match(notifications, /const offices = Array\.isArray\(workspace\) \? workspace : \[workspace\]/);
+  assert.match(notifications, /\.in\("workspace", offices\)/);
   assert.match(migration, /x\.workspace<>public\.attendance_workspace\(\)/);
   assert.match(migration, /workspace=public\.attendance_workspace\(\)/);
 });
@@ -2096,7 +2100,9 @@ test("ITC history pages reuse the scoped searchable Employee Master filter", () 
   assert.match(component, /placeholder="Search or select employee"/);
   assert.match(component, /onClear=\{\(\) => onChange\(""\)\}/);
   assert.match(component, /Clear employee filter/);
-  assert.match(exemptions, /hrScope === "ITC" \? <EmployeeFilterCombobox employees=\{activeEmployees\}/);
+  assert.match(exemptions, /hrScope === "ITC" \|\| role === "Admin" \? <EmployeeFilterCombobox employees=\{role === "Admin" \? officeEmployeeOptions : activeEmployees\}/);
+  assert.match(exemptions, /adminOffice === "all" \|\| employee\.workspace === adminOffice/);
+  assert.match(exemptions, /!officeEmployeeOptions\.some\(\(employee\) => employee\.id === historyEmployeeId\)/);
   assert.match(absences, /EmployeeFilterCombobox employees=\{activeEmployees\}/);
   assert.match(leave, /hrScope === "ITC" \? <EmployeeFilterCombobox employees=\{employees\}/);
 });

@@ -1,7 +1,7 @@
 ﻿import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { BedDouble, Plus } from "lucide-react";
-import { useAuth } from "../context/AuthContext";
-import { useEmployees } from "../context/EmployeesContext";
+import { useAuth } from "../context/useAuth";
+import { useEmployees } from "../context/useEmployees";
 import { EmployeeAvatar } from "../components/employees/EmployeeAvatar";
 import { ServiceModal } from "../components/ServiceModal";
 import { AlertMessage, Badge, Button, Card, ConfirmModal, EmptyState, Input, PageHeader, Select, Textarea, toast } from "../components/ui";
@@ -9,11 +9,12 @@ import { listServiceEvents, type ServiceEvent, type ServiceWorkspace } from "../
 import { cancelPaidRestGroup, createPaidRestRecords, eligiblePaidRestDate, listPaidRestLinkedHalfDayIds, listPaidRestRecords, updatePaidRestRecord, type PaidRestRecord } from "../services/paidRestService";
 import { paidRestSelection } from "../utils/paidRestSelection";
 import { displayOptionalValue } from "../utils/displayValues";
+import { operationError } from "../utils/operationFeedback";
 
 import { paidRestDefaultTimes, validPaidRestTimes } from "../utils/paidRestTime";
 
 type Form = { serviceId: string; employeeIds: string[]; restDate: string; restStart: string; restEnd: string; remarks: string; editingId?: string };
-const message = (error: unknown) => error instanceof Error ? error.message : "Please try again.";
+const message = (error: unknown) => operationError(error, "complete this Paid Rest action");
 const dateLabel = (date: string) => new Date(`${date}T12:00:00Z`).toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric", timeZone: "Asia/Manila" });
 
 export function PaidRest() {

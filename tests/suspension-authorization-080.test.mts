@@ -83,8 +83,9 @@ test("confidential restoration reuses suppression and correction engines with fa
   assert.match(sql, /and not is_deleted\);/);
   const recycle = readFileSync(new URL("../src/pages/RecycleBin.tsx", import.meta.url), "utf8");
   assert.match(recycle, /role === "HR" && \(\(workspace === "APP" && hrScope === "ITC"\)/);
-  assert.match(recycle, /suspensionRestoreImpact\(row\.id\)/);
-  assert.match(recycle, /restoreSuspension\(row\.id, reason, impact\)/);
+  assert.match(recycle, /suspensionRestoreImpact\(suspensionRestore\.row\.id\)/);
+  assert.match(recycle, /restoreSuspension\(suspensionRestore\.row\.id, suspensionRestore\.reason, suspensionRestore\.impact\)/);
+  assert.match(recycle, /<ConfirmModal open=\{!!suspensionRestore\?\.impact\}/);
 });
 test("Suspension audit payloads are not exposed through permissive legacy audit policies", () => {
   assert.match(sql, /drop policy if exists "audit_logs: authenticated can read" on public\.audit_logs/);

@@ -25,7 +25,7 @@ test("display formatters are used only at presentation call sites", () => {
   const employees = readFileSync(new URL("../src/pages/EmployeesPage.tsx", import.meta.url), "utf8");
   const service = readFileSync(new URL("../src/pages/Service.tsx", import.meta.url), "utf8");
   const report = readFileSync(new URL("../src/utils/comprehensiveReport.ts", import.meta.url), "utf8");
-  assert.match(employees, /segment\.count \? `\$\{segment\.percentage\}%` : ""/);
+  assert.match(employees, /segment\.count \? unifiedAdmin \? <><HeadcountValue value=\{segment\.percentage\} animate=\{preferences\.animations\} \/>%<\/> : `\$\{segment\.percentage\}%` : ""/);
   assert.match(service, /displayOptionalValue\(event\.requestedBy\)/);
   assert.doesNotMatch(report, /displayOptionalValue|displayAttendanceCount/);
 });

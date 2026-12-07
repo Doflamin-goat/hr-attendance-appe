@@ -9,16 +9,15 @@ import {
   Check,
   ArrowUpRight,
 } from "lucide-react";
-import { useAuth } from "../context/AuthContext";
-import { useTheme } from "../context/ThemeContext";
+import { useAuth } from "../context/useAuth";
+import { useTheme } from "../context/useTheme";
 import { Button, Input, Select, AlertMessage, ThemeToggle } from "../components/ui";
-import { LOGIN_ACCOUNTS } from "../utils/loginAccounts";
+import { LOGIN_ACCOUNTS, resolveLoginAccount } from "../utils/loginAccounts";
 import { WattsIcon } from "../components/branding/WattsIcon";
 import { AppFooter } from "../components/layout/AppFooter";
 import "./login-page.css";
 
 const REMEMBER_ACCOUNT_KEY = "timecore.rememberedAccount";
-const DEFAULT_ACCOUNT = "app@attendance.local";
 
 
 function readRememberedAccount(): string | null {
@@ -51,7 +50,7 @@ export default function LoginPage() {
   const isDark = theme === "dark";
 
   const initialRemembered = readRememberedAccount();
-  const [email, setEmail] = useState(initialRemembered ?? DEFAULT_ACCOUNT);
+  const [email, setEmail] = useState(() => resolveLoginAccount(initialRemembered));
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(initialRemembered !== null);

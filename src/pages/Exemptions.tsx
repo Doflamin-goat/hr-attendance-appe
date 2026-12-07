@@ -8,16 +8,20 @@ import {
   X,
   Upload,
 } from "lucide-react";
-import { useAttendance, type Exemption, type LateRecord } from "../context/AttendanceContext";
-import { useEmployees } from "../context/EmployeesContext";
+import { type Exemption, type LateRecord } from "../context/AttendanceContext";
+import { useAttendance } from "../context/useAttendance";
+import { useEmployees } from "../context/useEmployees";
 import { EmployeeAvatar } from "../components/employees/EmployeeAvatar";
 import { EmployeeFilterCombobox } from "../components/employees/EmployeeFilterCombobox";
-import { useAuth } from "../context/AuthContext";
+import { useAuth } from "../context/useAuth";
+import { AdminOfficeFilter } from "../components/ui/AdminOfficeFilter";
+import { activeAdminOffices } from "../components/ui/activeAdminOffices";
 import { createDateExemptionRule, disableDateExemptionRule, listDateExemptionRules, loadCrossWorkspaceExemptionWorkflowData, submitLinkedExemption, uploadExemptionPicture, validateExemptionPicture, loadExemptionPictures, deleteExemptionPicture, updateExemptionEvidence, type DateExemptionRule } from "../services/attendanceService";
 import type { ExemptionPicture } from "../context/AttendanceContext";
 import { ExemptionPictureGallery } from "../components/exemptions/ExemptionPictureGallery";
 import { describeSubmitExemptionError, filterExemptionHistory, formatOptionalReportedTime, matchingLinkedLateRecords } from "../utils/exemptionForms";
 import { informedPeopleForScope } from "../utils/informedPeople";
+import { operationError } from "../utils/operationFeedback";
 import { formatTime12Hour } from "../utils/attendanceForms";
 import { ServiceModal } from "../components/ServiceModal";
 import { InformedPersonChips } from "../components/attendance/InformedPersonChips";
@@ -130,7 +134,7 @@ function addValidatedPictures(files: File[], currentCount: number): File[] {
 }
 
 export function Exemptions() {
-  const { workspace, hrScope, role } = useAuth();
+  const { workspace, hrScope, role, adminWorkspaces, adminOffice } = useAuth();
   const readOnly = role === "Admin";
   const {
     loading,
@@ -152,6 +156,7 @@ export function Exemptions() {
   const [lateRecordId, setLateRecordId] = useState("");
   const [workflowData, setWorkflowData] = useState<{ lateRecords: LateRecord[]; exemptions: Exemption[] }>({ lateRecords: [], exemptions: [] });
   const employeeOptions = useMemo(() => [...activeEmployees].sort((a, b) => a.fullName.localeCompare(b.fullName)), [activeEmployees]);
+  const officeEmployeeOptions = useMemo(() => employeeOptions.filter((employee) => adminOffice === "all" || employee.workspace === adminOffice), [employeeOptions, adminOffice]);
   const informedOptions = informedPeopleForScope(hrScope);
   const selectedEmployee = useMemo(() => activeEmployees.find((employee) => employee.id === formData.employeeId), [activeEmployees, formData.employeeId]);
   const matchingLates = useMemo(() => matchingLinkedLateRecords(workflowData.lateRecords, workflowData.exemptions, selectedEmployee?.fullName ?? "", formData.date, selectedEmployee?.id), [workflowData, formData.date, selectedEmployee?.fullName, selectedEmployee?.id]);
@@ -174,7 +179,7 @@ export function Exemptions() {
     const load = async () => { await refreshWorkflowData(); };
     void load();
   }, [refreshWorkflowData]);
-  useEffect(() => { if (workspace) void loadExemptionPictures(workspace).then(setPictureMap).catch(() => setPictureMap(new Map())); }, [workspace, exemptions.length]);
+  useEffect(() => { if (workspace) void Promise.all(activeAdminOffices(role === "Admin" ? adminWorkspaces : [workspace], role === "Admin" ? adminOffice : workspace).map(loadExemptionPictures)).then((maps) => setPictureMap(new Map(maps.flatMap((map) => [...map])))).catch(() => setPictureMap(new Map())); }, [workspace, role, adminWorkspaces, adminOffice, exemptions.length]);
   useEffect(() => { if (workspace) void listDateExemptionRules(workspace).then(setDateRules).catch(() => setDateRules([])); }, [workspace]);
   const [feedback, setFeedback] = useState<{
     type: "success" | "error";
@@ -184,6 +189,11 @@ export function Exemptions() {
   const [deleteTarget, setDeleteTarget] = useState<DeleteTarget>(null);
   const [historySearch, setHistorySearch] = useState("");
   const [historyEmployeeId, setHistoryEmployeeId] = useState("");
+  useEffect(() => {
+    if (role === "Admin" && historyEmployeeId && !officeEmployeeOptions.some((employee) => employee.id === historyEmployeeId)) {
+      setHistoryEmployeeId("");
+    }
+  }, [role, historyEmployeeId, officeEmployeeOptions]);
   const [historyYear, setHistoryYear] = useState("all");
   const [historyMonth, setHistoryMonth] = useState("all");
   const [resultsStatus, setResultsStatus] = useState<"all" | "approved" | "declined" | "pending" | null>(null);
@@ -202,13 +212,13 @@ export function Exemptions() {
   const historyYears = useMemo(() => [...new Set(exemptions.map((record) => String(getSafeDate(record.date).getFullYear())))].sort((a, b) => b.localeCompare(a)), [exemptions]);
 
   const filteredExemptions = useMemo(() => filterExemptionHistory(exemptions, {
-    search: hrScope === "ITC" ? "" : historySearch,
-    employeeId: hrScope === "ITC" ? historyEmployeeId : undefined,
+    search: hrScope === "ITC" || role === "Admin" ? "" : historySearch,
+    employeeId: hrScope === "ITC" || role === "Admin" ? historyEmployeeId : undefined,
     year: historyYear,
     month: historyMonth,
     status: "all",
     sort: "newest",
-  }), [exemptions, hrScope, historyEmployeeId, historySearch, historyYear, historyMonth]);
+  }), [exemptions, hrScope, role, historyEmployeeId, historySearch, historyYear, historyMonth]);
   const exemptionSummary = useMemo(() => ({
     total: filteredExemptions.length,
     approved: filteredExemptions.filter((record) => record.approvalStatus === "approved").length,
@@ -270,6 +280,8 @@ export function Exemptions() {
       <PageHeader
         title="Late Exemptions"
         description={readOnly ? "Review scoped exemption records and their approval status." : "Submit a linked late exemption for Admin review. Pending requests leave the late counted."}
+        actions={readOnly ? <AdminOfficeFilter /> : undefined}
+        className={readOnly ? "mx-auto w-full max-w-6xl" : ""}
       />
 
       {!readOnly && <Card className="mx-auto w-full max-w-6xl">
@@ -287,7 +299,7 @@ export function Exemptions() {
             <div className="min-w-0 break-words"><span className="font-medium text-slate-800">{rule.reason}</span></div>
             <div className="flex items-center gap-2 sm:justify-end">
               <Badge tone={rule.isActive && rule.startTime && rule.endTime ? "success" : "neutral"}>{rule.isActive ? rule.startTime && rule.endTime ? "Active" : "Needs time window" : "Disabled"}</Badge>
-              {rule.isActive && <Button variant="secondary" size="sm" onClick={async () => { try { await disableDateExemptionRule(rule.id); if (workspace) setDateRules(await listDateExemptionRules(workspace)); } catch (error) { setFeedback({ type: "error", message: error instanceof Error ? error.message : "Could not disable rule." }); } }}>Disable</Button>}
+              {rule.isActive && <Button variant="secondary" size="sm" onClick={async () => { try { await disableDateExemptionRule(rule.id); if (workspace) setDateRules(await listDateExemptionRules(workspace)); } catch (error) { setFeedback({ type: "error", message: operationError(error, "disable this Exemption rule") }); } }}>Disable</Button>}
             </div>
           </div>)}
         </div>
@@ -320,7 +332,7 @@ export function Exemptions() {
                   setFeedback({ type: "error", message: "Rule created, but the page could not refresh. Reload to see the updated list." });
                 }
               } catch (error) {
-                setDateRuleError(error instanceof Error ? error.message : "Date exemption rule could not be created.");
+                setDateRuleError(operationError(error, "create this date-based Exemption rule"));
               } finally {
                 setDateRuleSaving(false);
               }
@@ -397,12 +409,10 @@ export function Exemptions() {
           <>
             <Card>
               <SectionHeader icon={<CalendarDays className="w-5 h-5" />} iconTone="neutral" title="Search & Filters" description="Review exemption history by employee and date. Newest records appear first." />
-              <div className="mt-4 space-y-3">
-                {hrScope === "ITC" ? <EmployeeFilterCombobox employees={activeEmployees} selectedEmployeeId={historyEmployeeId} onChange={setHistoryEmployeeId} /> : <Input label="Search Employee" type="search" placeholder="Search employee" value={historySearch} onChange={(event) => setHistorySearch(event.target.value)} />}
-                <div className="grid gap-3 sm:grid-cols-2">
+              <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(220px,1.5fr)_repeat(2,minmax(140px,1fr))] lg:items-start">
+                {hrScope === "ITC" || role === "Admin" ? <EmployeeFilterCombobox employees={role === "Admin" ? officeEmployeeOptions : activeEmployees} selectedEmployeeId={historyEmployeeId} onChange={setHistoryEmployeeId} /> : <Input label="Search Employee" type="search" placeholder="Search employee" value={historySearch} onChange={(event) => setHistorySearch(event.target.value)} />}
                   <Select label="Year" value={historyYear} onChange={(event) => setHistoryYear(event.target.value)}><option value="all">All Years</option>{historyYears.map((item) => <option key={item}>{item}</option>)}</Select>
                   <Select label="Month" value={historyMonth} onChange={(event) => setHistoryMonth(event.target.value)}><option value="all">All Months</option>{Array.from({ length: 12 }, (_, index) => { const value = String(index + 1).padStart(2, "0"); return <option key={value} value={value}>{new Date(2000, index, 1).toLocaleDateString("en-US", { month: "long" })}</option>; })}</Select>
-                </div>
               </div>
             </Card>
             <Card>
@@ -461,6 +471,7 @@ export function Exemptions() {
                               <h3 className="text-sm font-semibold text-slate-900 truncate">
                                 {record.name}
                               </h3>
+                              {readOnly && adminWorkspaces.length > 1 && record.workspace && <p className="text-xs text-slate-500">{record.workspace === "WAIS" ? "Main Office" : "ITC Plant"}</p>}
                               <p className="text-xs text-slate-500 mt-0.5">
                                 {recordDate.toLocaleDateString("en-US")}
                               </p>
@@ -554,7 +565,7 @@ export function Exemptions() {
       {editTarget && <div className="fixed inset-0 z-[75] flex items-center justify-center bg-slate-950/50 p-3 backdrop-blur-sm sm:p-5"><Card className="max-h-[92vh] w-full max-w-2xl overflow-y-auto p-4 sm:p-6"><SectionHeader title="Edit Exemption" description="Update the reason and manage evidence pictures." /><Textarea className="mt-4" label="Reason" required rows={3} value={editReason} onChange={(event) => setEditReason(event.target.value)} />
         <div className="mt-5"><ExemptionPictureGallery pictures={editPictures} employeeName={editTarget.name} title="Existing pictures" onRemove={(picture) => setEditPictures((current) => current.filter((item) => item.id !== picture.id))} /></div>
         <div className="mt-5"><PictureUploadField files={editFiles} disabled={editPictures.length + editFiles.length >= 3} onSelect={handleEditPictureSelection} onRemove={(index) => setEditFiles((current) => current.filter((_, itemIndex) => itemIndex !== index))} error={pictureError} label="Add pictures" /></div>
-        <div className="mt-6 flex justify-end gap-2"><Button variant="secondary" onClick={() => setEditTarget(null)}>Cancel</Button><Button onClick={async () => { try { await updateExemptionEvidence(editTarget.id, editReason); for (const picture of (pictureMap.get(editTarget.id) ?? []).filter((item) => !editPictures.some((current) => current.id === item.id))) await deleteExemptionPicture(picture.id, picture.storagePath); for (const file of editFiles) await uploadExemptionPicture(workspace as "APP" | "WAIS", editTarget.id, file); setEditTarget(null); await refreshAttendanceData(); if (workspace) setPictureMap(await loadExemptionPictures(workspace)); } catch (error) { setFeedback({ type: "error", message: error instanceof Error ? error.message : "Could not update exemption." }); } }}>Save</Button></div>
+        <div className="mt-6 flex justify-end gap-2"><Button variant="secondary" onClick={() => setEditTarget(null)}>Cancel</Button><Button onClick={async () => { try { await updateExemptionEvidence(editTarget.id, editReason); for (const picture of (pictureMap.get(editTarget.id) ?? []).filter((item) => !editPictures.some((current) => current.id === item.id))) await deleteExemptionPicture(picture.id, picture.storagePath); for (const file of editFiles) await uploadExemptionPicture(workspace as "APP" | "WAIS", editTarget.id, file); setEditTarget(null); await refreshAttendanceData(); if (workspace) setPictureMap(await loadExemptionPictures(workspace)); } catch (error) { setFeedback({ type: "error", message: operationError(error, "update this Exemption") }); } }}>Save</Button></div>
       </Card></div>}
     </div>
   );

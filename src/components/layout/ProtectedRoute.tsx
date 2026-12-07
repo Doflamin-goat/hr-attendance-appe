@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Navigate } from "react-router";
-import { useAuth, type AppRole } from "../../context/AuthContext";
+import { type AppRole } from "../../context/AuthContext";
+import { useAuth } from "../../context/useAuth";
 
 export function ProtectedRoute({ children, allowedRoles }: { children: ReactNode; allowedRoles?: AppRole[] }) {
   const { user, loading, role } = useAuth();

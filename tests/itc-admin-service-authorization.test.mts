@@ -30,7 +30,9 @@ test("Authorization-only changes do not invoke Paid Rest reconciliation", () => 
 });
 
 test("Admin uses the restricted RPC while HR retains the full update path", () => {
-  assert.match(page, /role === "Admin" && workspace === "APP"/);
+  assert.match(page, /role === "Admin" && adminWorkspaces\.includes\("APP"\)/);
+  assert.match(page, /adminAuthorizationOnly = canAdminEditAuthorization && editing\?\.workspace === "APP"/);
+  assert.match(page, /event\.workspace === "APP"/);
   assert.match(page, /adminAuthorizationOnly && editing\) await updateItcServiceAuthorization/);
   assert.match(page, /else if \(editing\) await updateServiceEvent/);
   assert.match(page, /canManage && event\.status !== "cancelled"/);

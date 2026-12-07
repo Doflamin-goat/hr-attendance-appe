@@ -1,14 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router";
-import { useAttendance } from "../context/AttendanceContext";
-import { useEmployees } from "../context/EmployeesContext";
-import { useAuth } from "../context/AuthContext";
+import { useAttendance } from "../context/useAttendance";
+import { useEmployees } from "../context/useEmployees";
+import { useAuth } from "../context/useAuth";
 import { activeSuspensionCount as loadActiveSuspensionCount } from "../services/suspensionService";
 import { millisecondsUntilManilaMidnight } from "../utils/newFeatureBadges";
 import { normalizeEmployeeName } from "../services/employeeService";
 import { filterUploadedHistory, paginateUploadedHistory, sortUploadedHistory } from "../utils/fileHistory";
 import { ServiceModal } from "../components/ServiceModal";
 import { DashboardProposalPanels } from "../components/dashboard/DashboardProposalPanels";
+import { UnifiedAdminDashboard } from "../components/dashboard/UnifiedAdminDashboard";
 import { EmployeeAvatar } from "../components/employees/EmployeeAvatar";
 import DragDropUpload, {
   type DragDropUploadHandle,
@@ -86,6 +87,12 @@ type UploadedFileRow = {
 };
 
 export function Dashboard() {
+  const { role, adminWorkspaces } = useAuth();
+  return role === "Admin" && adminWorkspaces.length > 1
+    ? <UnifiedAdminDashboard /> : <ScopedDashboard />;
+}
+
+function ScopedDashboard() {
   const { role, hrScope, workspace } = useAuth();
   const isHr = role === "HR";
   const {

@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { CalendarRange, Clock3, Trash2 } from "lucide-react";
 
-import { useAuth } from "../context/AuthContext";
-import { useAttendance } from "../context/AttendanceContext";
+import { useAuth } from "../context/useAuth";
+import { useAttendance } from "../context/useAttendance";
 import { MainMoveToService } from "../components/attendance/MainMoveToService";
-import { useEmployees } from "../context/EmployeesContext";
+import { useEmployees } from "../context/useEmployees";
 import { listEligibleItcServices, moveItcGeneratedAttendanceToService, refreshMainServiceAttendance, type ServiceEvent } from "../services/serviceService";
 import { EmployeeAvatar } from "../components/employees/EmployeeAvatar";
 import { listPaidRestServiceRefs } from "../services/paidRestService";
+import { operationError } from "../utils/operationFeedback";
 
 import {
   formatTime12Hour,
@@ -22,7 +23,6 @@ import {
 
 import {
   createStagedHalfDay,
-  describeSupabaseError,
   deleteStagedHalfDay,
   loadStagedHalfDays,
   restoreConvertedHalfDayToUndertime,
@@ -160,10 +160,7 @@ export function HalfDay() {
     } catch (error) {
       setFeedback({
         type: "error",
-        message:
-          error instanceof Error
-            ? error.message
-            : "Could not save half-day.",
+        message: operationError(error, "save this Half-Day"),
       });
     }
   };
@@ -184,7 +181,7 @@ export function HalfDay() {
     } catch (error) {
       setFeedback({
         type: "error",
-        message: error instanceof Error ? error.message : "Could not delete the half-day record.",
+        message: operationError(error, "move this Half-Day to the Recycle Bin"),
       });
       return false;
     } finally {
@@ -212,7 +209,7 @@ export function HalfDay() {
       setRestoreTarget(null);
       setFeedback({ type: "success", message: "Original generated Undertime restored." });
     } catch (error) {
-      setFeedback({ type: "error", message: describeSupabaseError(error) });
+      setFeedback({ type: "error", message: operationError(error, "restore this Half-Day" ) });
     } finally {
       setRestoringId(null);
     }
@@ -537,7 +534,7 @@ export function HalfDay() {
         </>
       )}
 
-      {serviceTarget && <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4"><Card className="w-full max-w-lg"><SectionHeader title="Move to Service" description={`${employeeName(serviceTarget)} — ${displayDate(serviceTarget.workDate)}`} />{serviceOptions.length === 0 ? <p className="mt-4 text-sm text-slate-600">No eligible Service record was found for this employee and date.</p> : <Select className="mt-4" label="Eligible Service" value={selectedServiceId} onChange={(event) => setSelectedServiceId(event.target.value)}>{serviceOptions.map((event) => <option key={event.id} value={event.id}>{event.serviceRef} — {new Date(event.serviceStart).toLocaleString()} to {event.serviceEnd ? new Date(event.serviceEnd).toLocaleString() : "In Service"}</option>)}</Select>}<div className="mt-5 flex justify-end gap-2"><Button variant="secondary" onClick={() => setServiceTarget(null)}>Cancel</Button>{serviceOptions.length > 0 && <Button onClick={async () => { try { await moveItcGeneratedAttendanceToService("half_day", serviceTarget.id, selectedServiceId); setServiceTarget(null); await refreshSavedRecords(); setFeedback({ type: "success", message: "Generated Half-Day reconciled with Service." }); } catch (error) { setFeedback({ type: "error", message: error instanceof Error ? error.message : "Could not move Half-Day to Service." }); } }}>Move to Service</Button>}</div></Card></div>}
+      {serviceTarget && <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4"><Card className="w-full max-w-lg"><SectionHeader title="Move to Service" description={`${employeeName(serviceTarget)} — ${displayDate(serviceTarget.workDate)}`} />{serviceOptions.length === 0 ? <p className="mt-4 text-sm text-slate-600">No eligible Service record was found for this employee and date.</p> : <Select className="mt-4" label="Eligible Service" value={selectedServiceId} onChange={(event) => setSelectedServiceId(event.target.value)}>{serviceOptions.map((event) => <option key={event.id} value={event.id}>{event.serviceRef} — {new Date(event.serviceStart).toLocaleString()} to {event.serviceEnd ? new Date(event.serviceEnd).toLocaleString() : "In Service"}</option>)}</Select>}<div className="mt-5 flex justify-end gap-2"><Button variant="secondary" onClick={() => setServiceTarget(null)}>Cancel</Button>{serviceOptions.length > 0 && <Button onClick={async () => { try { await moveItcGeneratedAttendanceToService("half_day", serviceTarget.id, selectedServiceId); setServiceTarget(null); await refreshSavedRecords(); setFeedback({ type: "success", message: "Generated Half-Day reconciled with Service." }); } catch (error) { setFeedback({ type: "error", message: operationError(error, "move this Half-Day to Service") }); } }}>Move to Service</Button>}</div></Card></div>}
       <ConfirmModal open={Boolean(deleteTarget)} tone="danger" title="Delete Half-Day Record?" description={deleteTarget ? <div><p className="font-semibold">{employeeName(deleteTarget)}</p><p>{displayDate(deleteTarget.workDate)} · {deleteTarget.absentPeriod === "morning" ? "Morning" : "Afternoon"} Half-Day</p><p className="mt-3">This record will be moved to the Recycle Bin. Its source Undertime will remain deleted.</p></div> : null} confirmLabel="Delete" loading={Boolean(deleteTarget && deletingId === deleteTarget.id)} onConfirm={async () => { if (!deleteTarget) return; if (await remove(deleteTarget.id)) setDeleteTarget(null); }} onCancel={() => { if (!deletingId) setDeleteTarget(null); }} />
       <ConfirmModal open={Boolean(restoreTarget)} tone="primary" title="Restore to Undertime?" description={restoreTarget ? <div><p className="font-semibold">{employeeName(restoreTarget)}</p><p>{displayDate(restoreTarget.workDate)}</p><p className="mt-3">This will remove the converted Half-Day and return the original System Generated Undertime record.</p></div> : null} confirmLabel="Restore to Undertime" loading={Boolean(restoreTarget && restoringId === restoreTarget.id)} onConfirm={() => void restoreConversion()} onCancel={() => { if (!restoringId) setRestoreTarget(null); }} />
     </div>

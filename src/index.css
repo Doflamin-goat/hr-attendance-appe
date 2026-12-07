@@ -7,6 +7,16 @@
 */
 @custom-variant dark (&:where(.dark, .dark *));
 
+/* Legacy employee styles still read these aliases. Keep them tied to the
+   theme tokens so switching modes updates their foregrounds immediately. */
+:root {
+  --text-primary: var(--color-slate-900);
+  --text-secondary: var(--color-slate-600);
+  --border: var(--color-border-strong);
+  --surface: var(--color-surface);
+  --surface-muted: var(--color-surface-muted);
+}
+
 @theme {
   --color-brand-50:  #eef4ff;
   --color-brand-100: #dbe7fe;
@@ -137,12 +147,45 @@
   background-color: var(--color-surface);
 }
 
+/* Brand fills become lighter in dark mode; white text loses contrast on them. */
+.dark .bg-brand-600.text-white,
+.dark .bg-brand-300.text-white {
+  color: var(--color-on-brand);
+}
+
+.dark .employee-status-active {
+  background: var(--color-success-50);
+  color: var(--color-success-700);
+}
+.dark .employee-status-inactive {
+  background: var(--color-slate-100);
+  color: var(--color-slate-600);
+}
+.dark .employee-status-unregistered {
+  background: var(--color-warning-50);
+  color: var(--color-warning-700);
+}
+
+/* Older explicit dark:text-slate-* utilities assumed Tailwind's default
+   palette. This theme reverses the slate scale, so remap those foregrounds
+   to their readable counterparts throughout the existing UI. */
+.dark .dark\:text-slate-100 { color: var(--color-slate-900); }
+.dark .dark\:text-slate-200 { color: var(--color-slate-800); }
+.dark .dark\:text-slate-300 { color: var(--color-slate-700); }
+.dark .dark\:text-slate-400 { color: var(--color-slate-600); }
+
+/* Modal backdrops use the literal dark overlay, not the inverted slate text
+   palette. The same rule covers every existing opacity variant. */
+.dark [class*="bg-slate-950/"] {
+  background-color: color-mix(in srgb, var(--color-on-white) 65%, transparent);
+}
+
 .dark [class~="bg-white/80"] {
   background-color: color-mix(in srgb, var(--color-surface) 80%, transparent);
 }
 
 .dark .employee-view-toggle button[aria-pressed="true"] {
-  color: var(--color-on-brand);
+  color: #fff;
 }
 
 html,

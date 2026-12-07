@@ -122,21 +122,23 @@ async function writeAuditLog(
   actor: Actor,
   action: AuditAction,
   employeeId: string,
-  payload: Record<string, unknown>
+  payload: Record<string, unknown>,
+  recordVersion: string
 ) {
   const client = supabase;
   if (!client) return;
 
   try {
-    await client.from("audit_logs").insert({
+    const { error } = await client.from("audit_logs").insert({
       workspace,
       actor_id: actor.userId,
       actor_email: actor.email,
       entity: "employee",
       entity_id: employeeId,
       action,
-      payload,
+      payload: { ...payload, recordVersion },
     });
+    if (error) throw error;
   } catch (error) {
     // audit_logs is optional — never break the main flow.
     console.warn("audit_logs insert skipped:", error);
@@ -453,6 +455,7 @@ export async function addEmployee(
   if (error) throw error;
 
   let employee = mapRow(data as EmployeeRow);
+  const auditRecordVersion = employee.updatedAt;
 
   if (input.profilePhotoFile) {
     try {
@@ -467,7 +470,7 @@ export async function addEmployee(
     employeeNumber: employee.employeeNumber,
     department: employee.department,
     position: employee.position,
-  });
+  }, auditRecordVersion);
 
   return employee;
 }
@@ -527,6 +530,7 @@ export async function updateEmployee(
   if (error) throw error;
 
   let employee = mapRow(data as EmployeeRow);
+  const auditRecordVersion = employee.updatedAt;
 
   if (input.profilePhotoFile) employee = await uploadEmployeePhoto(employee, input.profilePhotoFile);
   else if (input.removeProfilePhoto) employee = await removeEmployeePhoto(employee);
@@ -537,7 +541,7 @@ export async function updateEmployee(
     department: employee.department,
     position: employee.position,
     employmentStatus: employee.employmentStatus,
-  });
+  }, auditRecordVersion);
 
   return employee;
 }
@@ -566,7 +570,7 @@ export async function deactivateEmployee(
 
   await writeAuditLog(employee.workspace, actor, "deactivate", employee.id, {
     fullName: employee.fullName,
-  });
+  }, employee.updatedAt);
 
   return employee;
 }
@@ -617,7 +621,7 @@ export async function restoreEmployee(
 
   await writeAuditLog(employee.workspace, actor, "restore", employee.id, {
     fullName: employee.fullName,
-  });
+  }, employee.updatedAt);
 
   return employee;
 }

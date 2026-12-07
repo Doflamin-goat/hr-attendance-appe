@@ -1,10 +1,12 @@
 import { useMemo, useState } from "react";
-import { useAttendance, type GeneratedUndertime } from "../context/AttendanceContext";
-import { useEmployees } from "../context/EmployeesContext";
+import { type GeneratedUndertime } from "../context/AttendanceContext";
+import { useAttendance } from "../context/useAttendance";
+import { useEmployees } from "../context/useEmployees";
 import { EmployeeAvatar } from "../components/employees/EmployeeAvatar";
-import { useAuth } from "../context/AuthContext";
+import { useAuth } from "../context/useAuth";
 import { attendanceRecordRange, dateFilterDates, dateFilterMonths, dateFilterYears, formatDuration, formatTime12Hour, matchesDateFilters } from "../utils/attendanceForms";
 import { informedPeopleForScope } from "../utils/informedPeople";
+import { operationError } from "../utils/operationFeedback";
 import { InformedPersonChips } from "../components/attendance/InformedPersonChips";
 import { checkoutUndertimeMinutes } from "../utils/mainAttendance";
 import { listEligibleItcServices, moveItcGeneratedAttendanceToService, type ServiceEvent } from "../services/serviceService";
@@ -526,7 +528,7 @@ export function Undertime() {
         onCancel={() => setHalfDayTarget(null)}
       />
 
-      <ConfirmModal open={!!serviceTarget} tone="warning" title="Move to Service?" description={serviceTarget ? serviceOptions.length === 0 ? "No eligible Service record was found for this employee and date." : <div className="space-y-3"><p><strong>{serviceTarget.name}</strong><br />{serviceTarget.date}</p><Select label="Eligible Service" value={selectedServiceId} onChange={(event) => setSelectedServiceId(event.target.value)}>{serviceOptions.map((event) => <option key={event.id} value={event.id}>{event.serviceRef} — {new Date(event.serviceStart).toLocaleString()} to {event.serviceEnd ? new Date(event.serviceEnd).toLocaleString() : "In Service"}</option>)}</Select></div> : null} confirmLabel={serviceOptions.length === 0 ? "Close" : "Move to Service"} onConfirm={async () => { if (!serviceTarget) return; if (!selectedServiceId) { setServiceTarget(null); return; } try { await moveItcGeneratedAttendanceToService("undertime", serviceTarget.id, selectedServiceId); setServiceTarget(null); setFeedback({ type: "success", message: "Generated Undertime reconciled with Service." }); window.location.reload(); } catch (error) { setFeedback({ type: "error", message: error instanceof Error ? error.message : "Could not move Undertime to Service." }); } }} onCancel={() => setServiceTarget(null)} />
+      <ConfirmModal open={!!serviceTarget} tone="warning" title="Move to Service?" description={serviceTarget ? serviceOptions.length === 0 ? "No eligible Service record was found for this employee and date." : <div className="space-y-3"><p><strong>{serviceTarget.name}</strong><br />{serviceTarget.date}</p><Select label="Eligible Service" value={selectedServiceId} onChange={(event) => setSelectedServiceId(event.target.value)}>{serviceOptions.map((event) => <option key={event.id} value={event.id}>{event.serviceRef} — {new Date(event.serviceStart).toLocaleString()} to {event.serviceEnd ? new Date(event.serviceEnd).toLocaleString() : "In Service"}</option>)}</Select></div> : null} confirmLabel={serviceOptions.length === 0 ? "Close" : "Move to Service"} onConfirm={async () => { if (!serviceTarget) return; if (!selectedServiceId) { setServiceTarget(null); return; } try { await moveItcGeneratedAttendanceToService("undertime", serviceTarget.id, selectedServiceId); setServiceTarget(null); setFeedback({ type: "success", message: "Generated Undertime reconciled with Service." }); window.location.reload(); } catch (error) { setFeedback({ type: "error", message: operationError(error, "move this Undertime to Service") }); } }} onCancel={() => setServiceTarget(null)} />
 
       <ConfirmModal
         open={confirmDeleteMonth}

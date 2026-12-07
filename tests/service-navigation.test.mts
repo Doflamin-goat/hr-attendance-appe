@@ -30,6 +30,7 @@ test("HR sidebar uses shared groups while retaining role-filtered admin links", 
   assert.match(sidebar, /label: "HR Management", items: navigation\.filter\(\(item\) => \["\/leave", "\/suspension"\]/);
   assert.match(sidebar, /label: "Service Management"[\s\S]*?label: "Organization"[\s\S]*?label: "System"/);
   assert.match(sidebar, /const groups = hrScope === "MAIN" \|\| \(hrScope === "ITC" && role === "HR"\) \? hrNavigationGroups : navigationGroups/);
-  assert.match(sidebar, /\(!item\.mainOnly \|\| hrScope === "MAIN"\)/);
+  assert.match(sidebar, /unifiedAdmin=\{role === "Admin" && adminWorkspaces\.length > 1\}/);
+  assert.match(sidebar, /\(!item\.mainOnly \|\| hasMainAccess\)/);
   assert.match(sidebar, /Attendance Records", href: "\/attendance-records"[\s\S]*?mainOnly: true/);
 });

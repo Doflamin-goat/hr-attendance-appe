@@ -24,3 +24,15 @@ dist-ssr
 *.sln
 *.sw?
 supabase/.temp/
+
+# Superseded 081 security-hardening and 081A staging drafts; keep locally for reference.
+docs/081-migration-split.md
+docs/081-security-hardening-draft.sql
+docs/081-security-hardening-review.md
+docs/081-security-postcheck.sql
+docs/081-security-preflight.sql
+docs/081_security_foundation.sql
+docs/081a-stage-*.sql
+docs/081a-staging-verification.md
+tests/security-081-compatibility.test.mts
+tests/security-081a-foundation.test.mts

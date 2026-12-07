@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router";
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { BriefcaseBusiness, ChevronDown, Clock3, FileSpreadsheet, UserPlus, Users } from "lucide-react";
-import { useAuth } from "../../context/AuthContext";
+import { useAuth } from "../../context/useAuth";
 import type { LateRecord, UploadedAttendanceFile } from "../../context/AttendanceContext";
 import type { Employee } from "../../services/employeeService";
 import { addDays, formatCalendarTime, manilaStamp, type CalendarEvent } from "../../utils/calendarModel";
@@ -40,7 +40,7 @@ export function DashboardProposalPanels({ upload, attention, employees, uploaded
   useEffect(() => {
     if (!workspace || !hrScope) return;
     let active = true;
-    setEvents([]); setLeaves([]); setServices([]); setSourceError("");
+    queueMicrotask(() => { if (active) { setEvents([]); setLeaves([]); setServices([]); setSourceError(""); } });
     const end = addDays(today, 30);
     void Promise.allSettled([loadCalendar({ workspace, hrScope }, today, end), listLeaveRequests(workspace), listServiceEvents(workspace)]).then(([calendar, leave, service]) => {
       if (!active) return;

@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useRef, useState } from "react";
-import { useAuth } from "../context/AuthContext";
-import { useAttendance } from "../context/AttendanceContext";
-import { useEmployees } from "../context/EmployeesContext";
+import { useAuth } from "../context/useAuth";
+import { useAttendance } from "../context/useAttendance";
+import { useEmployees } from "../context/useEmployees";
 import { EmployeeAvatar } from "../components/employees/EmployeeAvatar";
 import { ServiceModal } from "../components/ServiceModal";
 import { Button, Card, EmptyState, Input, PageHeader, Select, Textarea, toast } from "../components/ui";
@@ -73,7 +73,7 @@ function AttendanceEditDialog({
 }
 
 export function AttendanceRecords() {
-  const { hrScope, role } = useAuth();
+  const { hrScope, role, adminWorkspaces, adminOffice } = useAuth();
   const { mainDailyAttendance, mapMainEmployee, saveManualCheckin, saveManualCheckout } = useAttendance();
   const { activeEmployees } = useEmployees();
   const [month, setMonth] = useState("all"), [day, setDay] = useState("all"), [employee, setEmployee] = useState("all"), [status, setStatus] = useState("all"), [search, setSearch] = useState("");
@@ -94,7 +94,7 @@ export function AttendanceRecords() {
   const closeEditor = useCallback((force = false) => { if (!saving || force) { setEditMode(null); setEditRecord(null); setEditError(""); restoreFocusRef.current?.focus(); } }, [saving]);
 
 
-  if (hrScope !== "MAIN") return <EmptyState title="MAIN Office only" description="Attendance Records is available to the MAIN Office workspace." bordered />;
+  if (hrScope !== "MAIN" && !(role === "Admin" && adminWorkspaces.includes("WAIS") && adminOffice !== "APP")) return <EmptyState title="MAIN Office only" description="Attendance Records is available to the MAIN Office workspace." bordered />;
   const canManage = role === "HR";
   const openEditor = (mode: EditMode, record: MainDailyAttendance, button?: HTMLButtonElement) => {
     restoreFocusRef.current = button ?? null;

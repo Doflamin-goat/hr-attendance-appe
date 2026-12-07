@@ -1,13 +1,16 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router";
 import { CalendarDays, ChevronLeft, ChevronRight, Plus, X, MapPin, Clock3, RotateCcw, Pencil, Trash2 } from "lucide-react";
-import { useAuth } from "../context/AuthContext";
+import { useAuth } from "../context/useAuth";
+import { AdminOfficeFilter } from "../components/ui/AdminOfficeFilter";
+import { activeAdminOffices } from "../components/ui/activeAdminOffices";
 import { EmployeeAvatar } from "../components/employees/EmployeeAvatar";
 import { Button } from "../components/ui/Button";
 import { SearchableCombobox } from "../components/ui/SearchableCombobox";
 import { ConfirmModal } from "../components/ui/ConfirmModal";
 import { addDays, categories, categoryClass, dateKey, displayCategory, formatCalendarTime, fromKey, manualCategories, monday, monthGrid, onDate, rangeForView, type CalendarCategory, type CalendarDisplayCategory, type CalendarEvent } from "../utils/calendarModel";
 import { deleteCalendarEvent, loadCalendar, saveCalendarEvent, type CalendarEventInput, type CalendarLoad } from "../services/calendarService";
+import { operationError } from "../utils/operationFeedback";
 import "./calendar.css";
 
 type View = "month" | "week" | "agenda";
@@ -19,12 +22,12 @@ const timeLabel = (event:CalendarEvent,date?:string) => {
   const end=!date||date===event.endDate?formatCalendarTime(event.endTime):"";
   return start&&end?`${start} \u2013 ${end}`:start||end;
 };
-const errorMessage=(error:unknown)=>error instanceof Error?error.message:"Please try again.";
+const errorMessage=(error:unknown)=>operationError(error,"update this Calendar event");
 const todayManila=()=>new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Manila",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
 const manilaMinutes=()=>{const parts=new Intl.DateTimeFormat("en-GB",{timeZone:"Asia/Manila",hour:"2-digit",minute:"2-digit",hourCycle:"h23"}).formatToParts(new Date());return Number(parts.find(part=>part.type==="hour")?.value??0)*60+Number(parts.find(part=>part.type==="minute")?.value??0);};
 
 export default function Calendar() {
-  const {workspace,hrScope,role,user}=useAuth();
+  const {workspace,hrScope,role,user,adminWorkspaces,adminOffice}=useAuth();
   const navigate=useNavigate();
   const [selectedDate,setSelectedDate]=useState(todayManila);
   const [view,setView]=useState<View>("month");
@@ -42,7 +45,12 @@ export default function Calendar() {
   const request=useRef(0);
   useEffect(()=>{const close=(event:KeyboardEvent)=>{if(event.key==="Escape"&&!saving){setDetails(null);setMoreDate(null);setForm(null);}};window.addEventListener("keydown",close);return()=>window.removeEventListener("keydown",close);},[saving]);
   const range=useMemo(()=>rangeForView(selectedDate,view),[selectedDate,view]);
-  useEffect(()=>{ if(!workspace||!hrScope)return; const requestRef=request; const id=++requestRef.current; setLoading(true); void loadCalendar({workspace,hrScope},range.start,range.end).then(result=>{if(id===requestRef.current)setData(result);}).catch(error=>{if(id===requestRef.current)setData({events:[],employees:[],manualAvailable:false,errors:{Manual:errorMessage(error)}});}).finally(()=>{if(id===requestRef.current)setLoading(false);}); return()=>{if(requestRef.current===id) requestRef.current++;}; },[workspace,hrScope,range.start,range.end,reload]);
+  useEffect(()=>{ if(!workspace||!hrScope)return; const requestRef=request; const id=++requestRef.current; setLoading(true);
+    const offices=activeAdminOffices(role==="Admin"?adminWorkspaces:[workspace],role==="Admin"?adminOffice:workspace);
+    void Promise.all(offices.map((office)=>loadCalendar({workspace:office,hrScope:office==="APP"?"ITC":"MAIN"},range.start,range.end)))
+      .then(results=>{if(id===requestRef.current)setData({events:results.flatMap(result=>result.events),employees:results.flatMap(result=>result.employees),manualAvailable:results.every(result=>result.manualAvailable),errors:Object.assign({},...results.map(result=>result.errors))});})
+      .catch(error=>{if(id===requestRef.current)setData({events:[],employees:[],manualAvailable:false,errors:{Manual:errorMessage(error)}});})
+      .finally(()=>{if(id===requestRef.current)setLoading(false);}); return()=>{if(requestRef.current===id) requestRef.current++;}; },[workspace,hrScope,role,adminWorkspaces,adminOffice,range.start,range.end,reload]);
   const companies=useMemo(()=>[...new Set(data.employees.map(e=>e.company).filter(Boolean))].sort(),[data.employees]);
   const departments=useMemo(()=>[...new Set(data.employees.map(e=>e.department).filter(Boolean))].sort(),[data.employees]);
   const filtered=useMemo(()=>data.events.filter(event=>{const category=displayCategory(event.category);return category!==null&&enabled.has(category);}),[data.events,enabled]);
@@ -51,16 +59,16 @@ export default function Calendar() {
   const switchView=(next:View)=>{setView(next);setTransitionKey(value=>value+1);};
   const openNew=(date=selectedDate)=>{setDetails(null);setMoreDate(null);setForm(initialForm(date));setFormError("");};
   const openEdit=(event:CalendarEvent)=>{setDetails(null);setForm({id:event.sourceId,title:event.title,category:event.category,startDate:event.startDate,endDate:event.endDate,allDay:event.allDay,startTime:event.startTime,endTime:event.endTime,location:event.location,notes:event.notes,applicantName:event.applicantName,positionApplied:event.positionApplied,participantMode:event.participantMode||"none",participantValue:event.participantValue,employeeIds:event.participantMode==="selected"?event.employeeIds??[]:[]});setFormError("");};
-  const canEdit=(event:CalendarEvent)=>Boolean(event.manual&&(role==="HR"||event.ownerId===user?.id));
+  const canEdit=(event:CalendarEvent)=>Boolean(event.manual&&(role==="HR"||(event.ownerId===user?.id&&event.workspace===workspace)));
   const save=async(e:FormEvent)=>{e.preventDefault();if(!form||saving)return;setFormError("");if(!form.title.trim()||!manualCategories.includes(form.category as CalendarCategory)){setFormError("Enter a title and manual event type.");return;}if(form.endDate<form.startDate||(!form.allDay&&(!form.startTime||!form.endTime||(form.startDate===form.endDate&&form.endTime<=form.startTime)))){setFormError("Enter a valid date and time range.");return;}if(["department","company"].includes(form.participantMode)&&!form.participantValue){setFormError("Choose a participant group.");return;}setSaving(true);try{await saveCalendarEvent(form);setForm(null);refresh();}catch(error){setFormError(errorMessage(error));}finally{setSaving(false);}};
   const remove=async()=>{if(!deleteTarget||saving)return;setSaving(true);try{await deleteCalendarEvent(deleteTarget.sourceId!);setDeleteTarget(null);setDetails(null);refresh();}catch(error){setFormError(errorMessage(error));setDeleteTarget(null);}finally{setSaving(false);}};
-  const renderEvent=(event:CalendarEvent,date?:string)=> <button key={`${event.id}:${date??""}`} type="button" className={`cal-event ${categoryClass(event.category)}`} title={event.title} onClick={e=>{e.stopPropagation();setMoreDate(null);setDetails(event);}}><span className="cal-dot"/><span className="cal-event-text">{!event.allDay&&(!date||date===event.startDate)&&event.startTime?`${formatCalendarTime(event.startTime)} `:""}{event.title}</span></button>;
+  const renderEvent=(event:CalendarEvent,date?:string)=> <button key={`${event.id}:${date??""}`} type="button" className={`cal-event ${categoryClass(event.category)}`} title={`${event.title}${role==="Admin"&&adminWorkspaces.length>1?` · ${event.workspace==="WAIS"?"Main Office":"ITC Plant"}`:""}`} onClick={e=>{e.stopPropagation();setMoreDate(null);setDetails(event);}}><span className="cal-dot"/><span className="cal-event-text">{!event.allDay&&(!date||date===event.startDate)&&event.startTime?`${formatCalendarTime(event.startTime)} `:""}{event.title}</span></button>;
   const days=view==="month"?monthGrid(selectedDate):view==="week"?Array.from({length:7},(_,i)=>addDays(monday(selectedDate),i)):[];
   const today=todayManila();
   const heading=view==="month"?displayDate(selectedDate,{month:"long",year:"numeric"}):`${displayDate(range.start,{month:"short",day:"numeric"})} \u2013 ${displayDate(range.end,{month:"short",day:"numeric",year:"numeric"})}`;
   const byDate=(day:string)=>filtered.filter(event=>onDate(event,day));
   return <main className="cal-page">
-    <header className="cal-page-header"><div><h1>Calendar</h1><p>Employee schedules and company events.</p></div><Button size="sm" leftIcon={<Plus className="h-3.5 w-3.5"/>} onClick={()=>openNew()} disabled={!data.manualAvailable} title={!data.manualAvailable?"Manual events require migration 078":undefined}>New Event</Button></header>
+    <header className="cal-page-header"><div><h1>Calendar</h1><p>Employee schedules and company events.</p></div><div className="flex items-center gap-2"><AdminOfficeFilter /><Button size="sm" leftIcon={<Plus className="h-3.5 w-3.5"/>} onClick={()=>openNew()} disabled={!data.manualAvailable||(role==="Admin"&&adminWorkspaces.length>1&&adminOffice!==workspace)} title={role==="Admin"&&adminWorkspaces.length>1&&adminOffice!==workspace?"Select your profile office to manage Calendar events":!data.manualAvailable?"Manual events are unavailable":undefined}>New Event</Button></div></header>
     <section className="cal-shell" aria-label="HR Calendar">
       <div className="cal-toolbar"><div className="cal-navigation"><button aria-label="Previous period" onClick={()=>move(-1)}><ChevronLeft size={17}/></button><button onClick={()=>{setSelectedDate(today);setTransitionKey(v=>v+1);}}>Today</button><button aria-label="Next period" onClick={()=>move(1)}><ChevronRight size={17}/></button><h2>{heading}</h2></div><div className="cal-segment" role="group" aria-label="Calendar view">{(["month","week","agenda"] as View[]).map(item=><button key={item} className={view===item?"active":""} aria-pressed={view===item} onClick={()=>switchView(item)}>{item[0].toUpperCase()+item.slice(1)}</button>)}</div></div>
       <div className="cal-filters"><div className="cal-category-list">{categories.map(category=><button key={category} className={`cal-chip ${categoryClass(category)} ${enabled.has(category)?"enabled":""}`} aria-pressed={enabled.has(category)} onClick={()=>setEnabled(current=>{const next=new Set(current);if(next.has(category))next.delete(category);else next.add(category);return next;})}><span className="cal-dot"/>{category}</button>)}<button className="cal-reset" onClick={()=>setEnabled(new Set(categories))}><RotateCcw size={12}/> Show all</button></div></div>

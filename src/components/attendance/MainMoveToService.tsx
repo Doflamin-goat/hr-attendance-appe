@@ -1,8 +1,9 @@
 import { useState } from "react";
-import { useAuth } from "../../context/AuthContext";
-import { useAttendance } from "../../context/AttendanceContext";
+import { useAuth } from "../../context/useAuth";
+import { useAttendance } from "../../context/useAttendance";
 import { Button, Card, Select, SectionHeader, AlertMessage, toast } from "../ui";
 import { listEligibleMainServices, moveMainGeneratedAttendanceToService, type MainServiceAttendanceType, type ServiceEvent } from "../../services/serviceService";
+import { operationError } from "../../utils/operationFeedback";
 
 const displayTime = (value: string) => new Date(value).toLocaleString("en-US", { timeZone: "Asia/Manila", dateStyle: "medium", timeStyle: "short" });
 
@@ -27,14 +28,14 @@ export function MainMoveToService({ type, recordId, onMoved }: {
       const records = await listEligibleMainServices(type, recordId);
       setOptions(records);
       if (records.length === 1) setSelected(records[0].id);
-    } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not load eligible Services."); }
+    } catch (cause) { setError(operationError(cause, "load eligible Service records")); }
     finally { setBusy(false); }
   };
   const move = async () => {
     if (!selected || busy) return;
     setBusy(true); setError("");
     try { await moveMainGeneratedAttendanceToService(type, recordId, selected); }
-    catch (cause) { setError(cause instanceof Error ? cause.message : "Could not move attendance to Service."); setBusy(false); return; }
+    catch (cause) { setError(operationError(cause, "move this attendance record to Service")); setBusy(false); return; }
     setOpen(false);
     toast.success("Generated attendance reconciled with Service");
     try { await refreshAttendanceData(); await onMoved?.(); }

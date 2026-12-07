@@ -7,11 +7,15 @@ import {
   Plus,
   Trash2,
 } from "lucide-react";
-import { useAttendance, type LateRecord } from "../context/AttendanceContext";
-import { useEmployees } from "../context/EmployeesContext";
-import { useAuth } from "../context/AuthContext";
+import { type LateRecord } from "../context/AttendanceContext";
+import { useAttendance } from "../context/useAttendance";
+import { useEmployees } from "../context/useEmployees";
+import { useAuth } from "../context/useAuth";
+import { AdminOfficeFilter } from "../components/ui/AdminOfficeFilter";
 import { EmployeeAvatar } from "../components/employees/EmployeeAvatar";
+import { normalizeEmployeeName } from "../services/employeeService";
 import { computeManualLate } from "../utils/manualLate";
+import { formatTime12HourWithOptionalSeconds, normalizeAttendanceDate } from "../utils/attendanceForms";
 import {
   PageHeader,
   Card,
@@ -38,18 +42,43 @@ function getDefaultUndertimeRange(record: LateRecord) {
   return `${getDefaultUndertimeStart(record.date)} to ${record.timeIn}`;
 }
 
+function displayLateTime(value: string) {
+  const match = /^(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(AM|PM)$/i.exec(value.trim());
+  if (!match) return formatTime12HourWithOptionalSeconds(value);
+  const seconds = match[3] && match[3] !== "00" ? `:${match[3]}` : "";
+  return `${Number(match[1]) % 12 || 12}:${match[2]}${seconds} ${match[4].toUpperCase()}`;
+}
+
 export function LateRecords() {
-  const { role } = useAuth();
+  const { role, adminWorkspaces } = useAuth();
   const readOnly = role === "Admin";
+  const unifiedAdmin = readOnly && adminWorkspaces.length > 1;
   const {
     loading,
     lateRecords,
     lateSummary,
+    mainDailyAttendance,
     convertLateToUndertime,
     addManualLate,
     deleteManualLate,
   } = useAttendance();
-  const { activeEmployees } = useEmployees();
+  const { activeEmployees, employees } = useEmployees();
+  const verifiedAvatarId = (name: string, workspace?: "APP" | "WAIS", employeeId?: string) => {
+    if (!unifiedAdmin) return employeeId;
+    if (employeeId) return employees.find(e=>e.id===employeeId && (!workspace || e.workspace===workspace))?.id;
+    if (!workspace) return undefined;
+    const matches = employees.filter(e=>e.workspace===workspace && normalizeEmployeeName(e.fullName)===normalizeEmployeeName(name));
+    return matches.length===1 ? matches[0].id : undefined;
+  };
+  const verifiedTimeOut = (record: LateRecord) => {
+    if (!unifiedAdmin || record.workspace !== "WAIS") return "";
+    const employeeId = verifiedAvatarId(record.name, record.workspace, record.employeeId);
+    if (!employeeId) return "";
+    const workDate = record.workDate || normalizeAttendanceDate(record.date);
+    if (!workDate) return "";
+    const matches = mainDailyAttendance.filter(daily => daily.employeeId === employeeId && daily.workDate === workDate);
+    return matches.length === 1 && matches[0].lastOut ? displayLateTime(matches[0].lastOut) : "";
+  };
 
   const [searchTerm, setSearchTerm] = useState("");
   const [activeTab, setActiveTab] = useState<"detailed" | "summary">("detailed");
@@ -166,9 +195,9 @@ export function LateRecords() {
       header: "Employee",
       render: (record) => (
         <div className="flex min-w-0 items-start gap-3">
-          <EmployeeAvatar name={record.name} />
-          <span className="min-w-0 break-words font-medium leading-snug text-slate-900" title={record.name}>
-            {record.name}
+          <EmployeeAvatar name={record.name} employeeId={verifiedAvatarId(record.name,record.workspace,record.employeeId)} allowNameMatch={!unifiedAdmin} />
+          <span className="min-w-0"><span className="block break-words font-medium leading-snug text-slate-900" title={record.name}>{record.name}</span>
+            {readOnly && record.workspace && <span className="block text-xs text-slate-500">{record.workspace === "WAIS" ? "Main Office" : "ITC Plant"}</span>}
           </span>
         </div>
       ),
@@ -184,9 +213,14 @@ export function LateRecords() {
       key: "timeIn",
       header: "Time In",
       render: (record) => (
-        <span className="text-slate-600 text-sm">{record.timeIn}</span>
+        <span className="text-slate-600 text-sm">{displayLateTime(record.timeIn)}</span>
       ),
     },
+    ...(unifiedAdmin ? [{
+      key: "timeOut",
+      header: "Time Out",
+      render: (record: LateRecord) => <span className="text-slate-600 text-sm">{verifiedTimeOut(record)}</span>,
+    }] : []),
     {
       key: "source",
       header: "Source",
@@ -296,12 +330,13 @@ export function LateRecords() {
         title="Late Arrivals"
         description="Detailed breakdown of late clock-ins based on shift rules."
         actions={
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex rounded-lg bg-slate-100 p-1">
+          <div className="flex flex-wrap items-center gap-2 lg:flex-nowrap">
+            {readOnly && <AdminOfficeFilter />}
+            <div className="inline-flex h-8 shrink-0 items-center rounded-lg bg-slate-100 p-0.5">
               <button
                 type="button"
                 onClick={() => setActiveTab("detailed")}
-                className={`px-3.5 py-1.5 text-sm font-medium rounded-md transition-colors ${
+                className={`h-7 rounded-md px-3 text-xs font-medium transition-colors ${
                   activeTab === "detailed"
                     ? "bg-white text-slate-900 shadow-sm"
                     : "text-slate-500 hover:text-slate-700"
@@ -312,7 +347,7 @@ export function LateRecords() {
               <button
                 type="button"
                 onClick={() => setActiveTab("summary")}
-                className={`px-3.5 py-1.5 text-sm font-medium rounded-md transition-colors ${
+                className={`h-7 rounded-md px-3 text-xs font-medium transition-colors ${
                   activeTab === "summary"
                     ? "bg-white text-slate-900 shadow-sm"
                     : "text-slate-500 hover:text-slate-700"
@@ -380,16 +415,17 @@ export function LateRecords() {
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 p-4">
             {filteredSummary.map((item) => (
               <div
-                key={item.name}
+                key={`${item.workspace ?? ""}:${item.name}`}
                 className="bg-white rounded-lg border border-slate-200 p-4 hover:border-slate-300 hover:shadow-[0_4px_14px_rgba(15,23,42,0.06)] transition-all duration-200"
               >
                 <div className="flex justify-between items-start mb-3">
-                  <EmployeeAvatar name={item.name} />
+                  <EmployeeAvatar name={item.name} employeeId={verifiedAvatarId(item.name,item.workspace)} allowNameMatch={!unifiedAdmin} />
                   <Badge tone="danger">{item.totalLates} lates</Badge>
                 </div>
                 <h3 className="font-semibold text-slate-900 truncate">
                   {item.name}
                 </h3>
+                {readOnly && item.workspace && <p className="mt-1 text-xs text-slate-500">{item.workspace === "WAIS" ? "Main Office" : "ITC Plant"}</p>}
                 <div className="mt-3 pt-3 border-t border-slate-100 flex items-center justify-between text-sm">
                   <span className="text-slate-500">Total time lost</span>
                   <span className="font-semibold text-slate-900">

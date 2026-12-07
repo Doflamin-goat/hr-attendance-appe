@@ -18,18 +18,26 @@
 }
 .employee-distribution.is-hidden .employee-distribution-box { opacity: 0; }
 .employee-distribution-label {
-  height: 15px; overflow: hidden; color: var(--text-secondary, #64748b); font-size: 10px; line-height: 15px;
+  height: 15px; overflow: hidden; color: var(--color-slate-600); font-size: 10px; line-height: 15px;
   text-align: left; text-overflow: ellipsis; white-space: nowrap; opacity: 1;
   transition: opacity 500ms cubic-bezier(.22, .61, .36, 1) 550ms;
 }
 .employee-distribution.is-hidden .employee-distribution-label { opacity: 0; }
 .employee-distribution-headcount { width: 64px; min-width: 64px; }
 .employee-distribution-headcount-box {
-  width: 64px; border: 1px dashed var(--border, #cbd5e1); background: transparent;
-  color: var(--text-primary, #334155); text-align: center;
+  width: 64px; border: 1px dashed var(--color-border-strong); background: transparent;
+  color: var(--color-slate-900); text-align: center;
   transition: opacity 600ms cubic-bezier(.22, .61, .36, 1) 500ms;
 }
 .employee-distribution-headcount .employee-distribution-label { transition-duration: 600ms; transition-delay: 500ms; }
+.employee-distribution--unified .employee-distribution-segment { transition: flex-grow 700ms cubic-bezier(.22,.61,.36,1), opacity 250ms ease; }
+.employee-distribution--unified .employee-distribution-segment:not(.is-empty) { min-width: 56px; }
+.employee-distribution--unified .employee-distribution-segment.is-empty { opacity: 0; pointer-events: none; }
+.employee-distribution--unified .employee-distribution-box { padding: 0 2px; text-align: center; }
+.employee-distribution--unified .employee-distribution-label { overflow: visible; text-overflow: clip; text-align: center; }
+.employee-distribution--unified .employee-distribution-headcount { width: 72px; min-width: 72px; }
+.employee-distribution--unified .employee-distribution-headcount-box { width: 72px; }
+html.ui-animations-off .employee-distribution--unified .employee-distribution-segment { transition: none !important; }
 .employee-distribution.is-hidden .employee-distribution-headcount-box,
 .employee-distribution.is-hidden .employee-distribution-headcount .employee-distribution-label { opacity: 0; }
 .employee-heading-enter { animation: employee-refine-enter 550ms 80ms cubic-bezier(.22, .61, .36, 1) both; }
@@ -75,5 +83,6 @@
   .employee-distribution-track, .employee-distribution-label, .employee-distribution-box, .employee-distribution-headcount-box { transition: none !important; }
   .employee-distribution-track { clip-path: none !important; }
   .employee-distribution-label, .employee-distribution-box, .employee-distribution-headcount-box { opacity: 1 !important; }
+  .employee-distribution--unified .employee-distribution-segment { transition: none !important; }
 }
 

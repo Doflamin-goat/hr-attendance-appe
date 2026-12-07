@@ -1,6 +1,6 @@
 import { useLocation, useNavigate } from "react-router";
 import { rankComboboxOptions } from "../utils/comboboxSearch";
-import { employeeCompanyDistribution, employeeDirectoryDistribution, employeePage } from "../utils/employeeDirectory";
+import { employeeCompanyDistribution, employeeDirectoryDistribution, employeePage, unifiedAdminCompany } from "../utils/employeeDirectory";
 import "./employees.css";
 import "./employees-refinements.css";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -21,10 +21,11 @@ import {
   Pencil,
   UserRoundX,
 } from "lucide-react";
-import { useAttendance } from "../context/AttendanceContext";
-import { useEmployees } from "../context/EmployeesContext";
-import { useAuth } from "../context/AuthContext";
-import { usePreferences } from "../context/PreferencesContext";
+import { useAttendance } from "../context/useAttendance";
+import { useEmployees } from "../context/useEmployees";
+import { useAuth } from "../context/useAuth";
+import { usePreferences } from "../context/usePreferences";
+import { operationError } from "../utils/operationFeedback";
 import {
   PageHeader,
   Card,
@@ -51,6 +52,8 @@ import {
 } from "../services/employeeService";
 import { countUndertimeRecords } from "../utils/attendanceForms";
 import { displayOptionalValue } from "../utils/displayValues";
+import { AdminOfficeFilter } from "../components/ui/AdminOfficeFilter";
+import { FilterPopover } from "../components/ui/FilterPopover";
 
 type StatusFilter = "active" | "inactive" | "all";
 type StatusFilterSelection = StatusFilter | "default";
@@ -85,9 +88,34 @@ function RowStatusBadge({ status }: { status: EmployeeRow["status"] }) {
   return <span className={`employee-directory-status employee-directory-status-${status}`}><span aria-hidden="true" className="employee-directory-status-dot"/>{label}</span>;
 }
 
+function HeadcountValue({ value, animate }: { value: number; animate: boolean }) {
+  const [shown, setShown] = useState(value);
+  const shownRef = useRef(value);
+  useEffect(() => {
+    if (!animate || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      shownRef.current = value;
+      const frame = requestAnimationFrame(() => setShown(value));
+      return () => cancelAnimationFrame(frame);
+    }
+    const from = shownRef.current;
+    const started = performance.now();
+    let frame = 0;
+    const step = (now: number) => {
+      const progress = Math.min(1, (now - started) / 700);
+      const eased = 1 - (1 - progress) ** 3;
+      shownRef.current = Math.round(from + (value - from) * eased);
+      setShown(shownRef.current);
+      if (progress < 1) frame = requestAnimationFrame(step);
+    };
+    frame = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(frame);
+  }, [value, animate]);
+  return <>{shown}</>;
+}
+
 export default function EmployeesPage() {
   const { preferences } = usePreferences();
-  const { role, hrScope } = useAuth();
+  const { role, hrScope, adminOffice, adminWorkspaces, setAdminOffice } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const readOnly = role === "Admin";
@@ -143,10 +171,10 @@ export default function EmployeesPage() {
           ? "inactive"
           : "active";
 
-      map.set(normalizeEmployeeName(emp.fullName), {
+      map.set(`${emp.workspace}:${normalizeEmployeeName(emp.fullName)}`, {
         id: emp.id,
         employee: emp,
-        fullName: hrScope === "MAIN" ? (emp.attendanceName ?? emp.fullName) : emp.fullName,
+        fullName: emp.hrScope === "MAIN" ? (emp.attendanceName ?? emp.fullName) : emp.fullName,
         workspace: emp.workspace,
         employer: emp.employer,
         employeeNumber: emp.employeeNumber,
@@ -159,24 +187,24 @@ export default function EmployeesPage() {
         undertimeCount: countUndertimeRecords(emp.fullName, generatedUndertimes, manualUndertimes),
       });
       if (emp.attendanceName) {
-        map.set(normalizeEmployeeName(emp.attendanceName), map.get(normalizeEmployeeName(emp.fullName))!);
+        map.set(`${emp.workspace}:${normalizeEmployeeName(emp.attendanceName)}`, map.get(`${emp.workspace}:${normalizeEmployeeName(emp.fullName)}`)!);
       }
     });
 
     const employeeById = new Map(employees.map((employee) => [employee.id, employee]));
-    const findRegisteredRow = (record: { employeeId?: string; name: string }) => {
+    const findRegisteredRow = (record: { employeeId?: string; name: string; workspace?: Workspace }) => {
       if (record.employeeId) {
         const employee = employeeById.get(record.employeeId);
-        if (employee) return map.get(normalizeEmployeeName(employee.fullName));
+        if (employee) return map.get(`${employee.workspace}:${normalizeEmployeeName(employee.fullName)}`);
       }
-      return map.get(normalizeEmployeeName(record.name));
+      return map.get(`${record.workspace ?? currentWorkspace}:${normalizeEmployeeName(record.name)}`);
     };
 
-    const ensureUnregistered = (name: string) => {
+    const ensureUnregistered = (name: string, recordWorkspace?: Workspace) => {
       const cleanName = name?.trim();
       if (!cleanName) return null;
 
-      const key = normalizeEmployeeName(cleanName);
+      const key = `${recordWorkspace ?? currentWorkspace}:${normalizeEmployeeName(cleanName)}`;
       let row = map.get(key);
 
       if (!row) {
@@ -184,7 +212,7 @@ export default function EmployeesPage() {
           id: `unregistered-${key}`,
           employee: null,
           fullName: cleanName,
-          workspace: null,
+          workspace: recordWorkspace ?? null,
           employer: null,
           employeeNumber: null,
           department: null,
@@ -202,27 +230,27 @@ export default function EmployeesPage() {
     };
 
     lateRecords.forEach((rec) => {
-      const row = findRegisteredRow(rec) ?? ensureUnregistered(rec.name);
+      const row = findRegisteredRow(rec) ?? ensureUnregistered(rec.name, rec.workspace);
       if (row) row.latesCount += 1;
     });
 
     exemptions.forEach((rec) => {
-      const row = findRegisteredRow(rec) ?? ensureUnregistered(rec.name);
+      const row = findRegisteredRow(rec) ?? ensureUnregistered(rec.name, rec.workspace);
       if (row) row.lateExemptionsCount += 1;
     });
 
     absences.forEach((rec) => {
-      const row = findRegisteredRow(rec) ?? ensureUnregistered(rec.name);
+      const row = findRegisteredRow(rec) ?? ensureUnregistered(rec.name, rec.workspace);
       if (row) row.absenceCount += 1;
     });
 
     generatedUndertimes.forEach((rec) => {
-      const row = findRegisteredRow(rec) ?? ensureUnregistered(rec.name);
+      const row = findRegisteredRow(rec) ?? ensureUnregistered(rec.name, rec.workspace);
       if (row) row.undertimeCount += 1;
     });
 
     manualUndertimes.forEach((rec) => {
-      const row = findRegisteredRow(rec) ?? ensureUnregistered(rec.name);
+      const row = findRegisteredRow(rec) ?? ensureUnregistered(rec.name, rec.workspace);
       if (row) row.undertimeCount += 1;
     });
 
@@ -231,7 +259,7 @@ export default function EmployeesPage() {
     );
   }, [
     employees,
-    hrScope,
+    currentWorkspace,
     lateRecords,
     exemptions,
     absences,
@@ -239,12 +267,18 @@ export default function EmployeesPage() {
     manualUndertimes,
   ]);
 
-  const { total: totalHeadcount, app: appActiveCount, wais: waisActiveCount, inactive: inactiveEmployeeCount } = employeeDirectoryDistribution(employees);
-  const mainCompanies = useMemo(() => employeeCompanyDistribution(employees, totalHeadcount), [employees, totalHeadcount]);
-  const distributionSegments = hrScope === "MAIN"
+  const unifiedAdmin = role === "Admin" && adminWorkspaces.length > 1;
+  const officeEmployees = useMemo(() => unifiedAdmin && adminOffice !== "all" ? employees.filter(e => e.workspace === adminOffice) : employees, [employees, unifiedAdmin, adminOffice]);
+  const displayEmployees = useMemo(() => unifiedAdmin ? officeEmployees.map(e => ({ ...e, employer: unifiedAdminCompany(e) as typeof e.employer })) : officeEmployees, [officeEmployees, unifiedAdmin]);
+  const distributionEmployees = useMemo(() => unifiedAdmin && workspaceFilter !== "all" ? displayEmployees.filter(e => e.employer === workspaceFilter) : displayEmployees, [displayEmployees, unifiedAdmin, workspaceFilter]);
+  const { total: totalHeadcount, app: appActiveCount, wais: waisActiveCount, inactive: inactiveEmployeeCount } = employeeDirectoryDistribution(distributionEmployees);
+  const mainCompanies = useMemo(() => employeeCompanyDistribution(distributionEmployees, totalHeadcount), [distributionEmployees, totalHeadcount]);
+  const availableCompanies = useMemo(() => employeeCompanyDistribution(displayEmployees).map(company => company.name), [displayEmployees]);
+  const allAdminCompanies = useMemo(() => [...new Set(employees.map(unifiedAdminCompany))].filter(Boolean).sort(), [employees]);
+  const distributionSegments = hrScope === "MAIN" || (role === "Admin" && adminWorkspaces.length > 1)
     ? [
-        ...mainCompanies.map((company, index) => ({ label: company.name, count: company.count, tone: companyTone(company.name), filter: company.name, percentage: company.percentage, colorIndex: index + 1 })),
-        ...(inactiveEmployeeCount > 0 ? [{ label: "Inactive", count: inactiveEmployeeCount, tone: "bg-slate-400", filter: "inactive", percentage: totalHeadcount ? Math.round(inactiveEmployeeCount / totalHeadcount * 100) : 0, colorIndex: mainCompanies.length + 1 }] : []),
+        ...(unifiedAdmin ? allAdminCompanies.map((name, index) => { const company = mainCompanies.find(item => item.name === name); return { label: name, count: company?.count ?? 0, tone: companyTone(name), filter: name, percentage: company?.percentage ?? 0, colorIndex: index + 1 }; }) : mainCompanies.map((company, index) => ({ label: company.name, count: company.count, tone: companyTone(company.name), filter: company.name, percentage: company.percentage, colorIndex: index + 1 }))),
+        ...((unifiedAdmin || inactiveEmployeeCount > 0) ? [{ label: "Inactive", count: inactiveEmployeeCount, tone: "bg-slate-400", filter: "inactive", percentage: totalHeadcount ? Math.round(inactiveEmployeeCount / totalHeadcount * 100) : 0, colorIndex: (unifiedAdmin ? allAdminCompanies.length : mainCompanies.length) + 1 }] : []),
       ]
     : [
         { label: "APP", count: appActiveCount, tone: "bg-brand-700", filter: "APP", percentage: totalHeadcount ? Math.round(appActiveCount / totalHeadcount * 100) : 0, colorIndex: 1 },
@@ -255,7 +289,8 @@ export default function EmployeesPage() {
     const candidates = rows.filter((row) => {
       const effectiveStatusFilter = statusFilter === "default" ? "active" : statusFilter;
       if (effectiveStatusFilter !== "all" && row.status !== effectiveStatusFilter) return false;
-      if (workspaceFilter !== "all" && row.employer !== workspaceFilter) return false;
+      if (role === "Admin" && adminWorkspaces.length > 1 && adminOffice !== "all" && row.workspace !== adminOffice) return false;
+      if (workspaceFilter !== "all" && (unifiedAdmin && row.employee ? unifiedAdminCompany(row.employee) : row.employer) !== workspaceFilter) return false;
       if (departmentFilter !== "all" && row.department !== departmentFilter) return false;
       if (positionFilter !== "all" && row.position !== positionFilter) return false;
       return true;
@@ -264,7 +299,7 @@ export default function EmployeesPage() {
     if (search.trim()) return ranked;
     const field = (row: EmployeeRow) => { switch (sortKey) { case "department": return row.department ?? ""; case "position": return row.position ?? ""; case "startDate": return row.employee?.startDate ?? ""; case "status": return row.status; default: return row.fullName; } };
     return ranked.sort((a,b) => (sortDesc ? -1 : 1) * field(a).localeCompare(field(b)));
-  }, [rows,search,statusFilter,workspaceFilter,departmentFilter,positionFilter,sortKey,sortDesc]);
+  }, [rows,search,statusFilter,workspaceFilter,departmentFilter,positionFilter,sortKey,sortDesc,role,adminWorkspaces,adminOffice,unifiedAdmin]);
   const { pageCount: totalPages, rows: pagedRows, first: firstRow, last: lastRow } = employeePage(filteredRows,page,pageSize);
   const adjacentPhotoPaths = useMemo(() => {
     const paths: string[] = [];
@@ -279,7 +314,7 @@ export default function EmployeesPage() {
   }, [filteredRows, page, pageSize, totalPages]);
   useEffect(() => preloadEmployeePhotos(adjacentPhotoPaths), [adjacentPhotoPaths]);
   useEffect(() => { if (page > totalPages) setPage(totalPages); }, [page,totalPages]);
-  const filterSignature = JSON.stringify([search,statusFilter,workspaceFilter,departmentFilter,positionFilter,pageSize]);
+  const filterSignature = JSON.stringify([search,statusFilter,workspaceFilter,departmentFilter,positionFilter,pageSize,adminOffice]);
   const previousFilterSignature = useRef(filterSignature);
   useEffect(() => { if (previousFilterSignature.current !== filterSignature) { previousFilterSignature.current = filterSignature; setPage(1); } }, [filterSignature]);
   const distinct = (key: "department" | "position") => [...new Set(employees.map((employee) => employee[key]?.trim()).filter((value): value is string => Boolean(value)))].sort();
@@ -294,9 +329,9 @@ export default function EmployeesPage() {
 
   const handleOpenEdit = async (emp: Employee) => {
     try {
-      const full = await getEmployeeProfile(emp.id, hrScope ?? "ITC");
+      const full = await getEmployeeProfile(emp.id, emp.hrScope);
       setModalMode("edit"); setEditing(full); setModalOpen(true);
-    } catch (error) { toast.error("Could not open employee", error instanceof Error ? error.message : "Please try again."); }
+    } catch (error) { toast.error("Employee unavailable", operationError(error, "open this employee")); }
   };
 
   const handleOpenRegister = (name: string) => {
@@ -358,7 +393,7 @@ export default function EmployeesPage() {
     } catch (err) {
       toast.error(
         "Action failed",
-        err instanceof Error ? err.message : "Failed to complete the action."
+        operationError(err, "update this employee")
       );
     } finally {
       setActionPending(false);
@@ -374,9 +409,9 @@ export default function EmployeesPage() {
       render: (row) => (
         <div className="flex min-w-0 items-start gap-3">
           <EmployeeAvatar employeeId={row.employee?.id} name={row.fullName} profilePhotoPath={row.employee?.profilePhotoPath} />
-          <p className="min-w-0 break-words font-medium leading-snug text-slate-900" title={row.fullName}>
-            {row.fullName}
-          </p>
+          <div className="min-w-0"><p className="break-words font-medium leading-snug text-slate-900" title={row.fullName}>{row.fullName}</p>
+            {readOnly && adminWorkspaces.length > 1 && row.workspace && <p className="text-xs text-slate-500">{row.workspace === "WAIS" ? "Main Office" : "ITC Plant"}</p>}
+          </div>
         </div>
       ),
     },
@@ -441,7 +476,7 @@ export default function EmployeesPage() {
 
   return (
     <div className="employee-page mx-auto w-full max-w-[1540px] space-y-5">
-      <div className="employee-heading-enter"><PageHeader title="Employees" description={`People and employment details for ${hrScope === "MAIN" ? "Main Office" : "ITC Plant"}.`} actions={<><Button size="sm" variant="secondary" leftIcon={<RefreshCw className="h-3.5 w-3.5" />} onClick={() => void refresh()} disabled={loading} className="h-[31px] rounded-md px-2.5 text-[11px]">Refresh</Button>{!readOnly&&<Button size="sm" variant="primary" leftIcon={<Plus className="h-3.5 w-3.5"/>} onClick={handleOpenAdd} className="h-[31px] rounded-md px-2.5 text-[11px]">Add Employee</Button>}{readOnly&&<span className="inline-flex h-[31px] items-center rounded-md border border-slate-200 bg-slate-50 px-2.5 text-xs font-medium text-slate-600">Read-only</span>}</>} /></div>
+      <div className="employee-heading-enter"><PageHeader title="Employees" description={`People and employment details for ${role === "Admin" && adminWorkspaces.length > 1 ? "all HR offices" : hrScope === "MAIN" ? "Main Office" : "ITC Plant"}.`} actions={<><Button size="sm" variant="secondary" leftIcon={<RefreshCw className="h-3.5 w-3.5" />} onClick={() => void refresh()} disabled={loading} className="h-[31px] rounded-md px-2.5 text-[11px]">Refresh</Button>{!readOnly&&<Button size="sm" variant="primary" leftIcon={<Plus className="h-3.5 w-3.5"/>} onClick={handleOpenAdd} className="h-[31px] rounded-md px-2.5 text-[11px]">Add Employee</Button>}{readOnly&&<span className="inline-flex h-[31px] items-center rounded-md border border-slate-200 bg-slate-50 px-2.5 text-xs font-medium text-slate-600">Read-only</span>}</>} /></div>
 
       {error && (
         <AlertMessage
@@ -451,26 +486,29 @@ export default function EmployeesPage() {
         />
       )}
 
-      <div className={`employee-distribution mb-1 ${distributionHidden ? "is-hidden" : ""}`}>
+      <div className={`employee-distribution mb-1 ${distributionHidden ? "is-hidden" : ""} ${unifiedAdmin ? "employee-distribution--unified" : ""}`}>
         <div className="employee-distribution-track">
           <div className="employee-distribution-segments">
-          {distributionSegments.map((segment) => <div key={segment.label} className={`employee-distribution-segment segment-${segment.colorIndex}`} style={{flexGrow: segment.count || (totalHeadcount === 0 ? 1 : 0), flexBasis: 0}}>
-            <button type="button" title={`${segment.label}: ${segment.count} employees`} aria-label={`Filter ${segment.label}: ${segment.count} employees`} onClick={() => { setStatusFilter(segment.filter === "inactive" ? "inactive" : "active"); setWorkspaceFilter(segment.filter === "inactive" ? "all" : segment.filter as WorkspaceFilter); }} className={`employee-distribution-box ${segment.tone}`}>{segment.count ? `${segment.percentage}%` : ""}</button>
-            <button type="button" title={`${segment.label}: ${segment.count} employees`} onClick={() => { setStatusFilter(segment.filter === "inactive" ? "inactive" : "active"); setWorkspaceFilter(segment.filter === "inactive" ? "all" : segment.filter as WorkspaceFilter); }} className="employee-distribution-label">{segment.label}</button>
+          {distributionSegments.map((segment) => <div key={segment.label} className={`employee-distribution-segment segment-${segment.colorIndex} ${unifiedAdmin && !segment.count ? "is-empty" : ""}`} style={{flexGrow: distributionHidden ? 0.001 : segment.count || (totalHeadcount === 0 && !unifiedAdmin ? 1 : 0.001), flexBasis: 0}}>
+            <button type="button" title={`${segment.label}: ${segment.count} employees`} aria-label={`Filter ${segment.label}: ${segment.count} employees`} onClick={() => { setStatusFilter(segment.filter === "inactive" ? "inactive" : "active"); setWorkspaceFilter(segment.filter === "inactive" ? "all" : segment.filter as WorkspaceFilter); }} className={`employee-distribution-box ${segment.tone}`}>{segment.count ? unifiedAdmin ? <><HeadcountValue value={segment.percentage} animate={preferences.animations} />%</> : `${segment.percentage}%` : ""}</button>
+            <button type="button" title={`${segment.label}: ${segment.count} employees`} onClick={() => { setStatusFilter(segment.filter === "inactive" ? "inactive" : "active"); setWorkspaceFilter(segment.filter === "inactive" ? "all" : segment.filter as WorkspaceFilter); }} className="employee-distribution-label">{segment.count || !unifiedAdmin ? segment.label : ""}</button>
           </div>)}
-          </div><div className="employee-distribution-headcount"><button type="button" onClick={() => { setStatusFilter("all"); setWorkspaceFilter("all"); }} className="employee-distribution-headcount-box">{totalHeadcount}</button><span className="employee-distribution-label">Headcount</span></div>
+          </div><div className="employee-distribution-headcount"><button type="button" onClick={() => { setStatusFilter("all"); setWorkspaceFilter("all"); }} className="employee-distribution-headcount-box">{unifiedAdmin ? <HeadcountValue value={totalHeadcount} animate={preferences.animations} /> : totalHeadcount}</button><span className="employee-distribution-label">Headcount</span></div>
         </div>
       </div>
 
       <Card padded={false} className="overflow-visible" onClickCapture={() => setRowEntrance(false)} onChangeCapture={() => setRowEntrance(false)}>
         <div className="employee-toolbar flex flex-wrap items-center gap-2 px-5 pb-4 pt-5 xl:flex-nowrap">
           <div className="employee-toolbar-search"><Input type="search" aria-label="Search employee" placeholder="Search employee" value={search} onChange={(e) => setSearch(e.target.value)} leftIcon={<Search className="h-3.5 w-3.5" />} className="h-8 rounded-md text-xs" /></div>
-          <Select aria-label="Company filter" value={workspaceFilter} onChange={(e) => setWorkspaceFilter(e.target.value)} wrapperClassName="employee-toolbar-select-wrapper" className="employee-toolbar-select" centerChevron><option value="all">All companies</option>{hrScope === "MAIN" ? mainCompanies.map((company) => <option key={company.name} value={company.name}>{company.name}</option>) : <><option value="APP">APP</option><option value="WAIS">WAIS</option></>}</Select>
-          <Select aria-label="Department filter" value={departmentFilter} onChange={(e) => setDepartmentFilter(e.target.value)} wrapperClassName="employee-toolbar-select-wrapper" className="employee-toolbar-select" centerChevron><option value="all">All departments</option>{distinct("department").map((value)=><option key={value}>{value}</option>)}</Select>
-          <Select aria-label="Position filter" value={positionFilter} onChange={(e) => setPositionFilter(e.target.value)} wrapperClassName="employee-toolbar-select-wrapper" className="employee-toolbar-select" centerChevron><option value="all">All positions</option>{distinct("position").map((value)=><option key={value}>{value}</option>)}</Select>
-          <Select aria-label="Status filter" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as StatusFilterSelection)} wrapperClassName="employee-toolbar-select-wrapper" className="employee-toolbar-select" centerChevron><option value="default">Status</option><option value="active">Active</option><option value="inactive">Inactive</option><option value="all">All statuses</option></Select>
-          {(search || workspaceFilter !== "all" || departmentFilter !== "all" || statusFilter !== "default" || positionFilter !== "all") && <button type="button" onClick={() => { setSearch(""); setWorkspaceFilter("all"); setDepartmentFilter("all"); setStatusFilter("default"); setPositionFilter("all"); }} className="shrink-0 text-[11px] font-medium text-brand-700 hover:underline">Clear</button>}
-          <div className="employee-view-toggle ml-auto inline-flex shrink-0 rounded-md border border-slate-200 p-0.5"><button type="button" aria-label="List view" aria-pressed={view==="list"} onClick={()=>setView("list")} className={`flex h-7 w-8 items-center justify-center rounded transition-colors ${view==="list"?"bg-brand-700 text-on-brand":"bg-transparent text-slate-500 hover:bg-slate-50 dark:hover:bg-slate-100"}`}><List className="h-3.5 w-3.5"/></button><button type="button" aria-label="Grid view" aria-pressed={view==="grid"} onClick={()=>setView("grid")} className={`flex h-7 w-8 items-center justify-center rounded transition-colors ${view==="grid"?"bg-brand-700 text-on-brand":"bg-transparent text-slate-500 hover:bg-slate-50 dark:hover:bg-slate-100"}`}><LayoutGrid className="h-3.5 w-3.5"/></button></div>
+          <FilterPopover activeCount={Number(unifiedAdmin && adminOffice !== "all") + Number(workspaceFilter !== "all") + Number(departmentFilter !== "all") + Number(positionFilter !== "all") + Number(statusFilter !== "default")}>
+            {unifiedAdmin && <div><span className="mb-1 block text-[11px] text-slate-500">HR office</span><AdminOfficeFilter /></div>}
+            <div><span className="mb-1 block text-[11px] text-slate-500">Company</span><Select aria-label="Company filter" value={workspaceFilter} onChange={(e) => setWorkspaceFilter(e.target.value)} className="h-8 text-xs"><option value="all">All companies</option>{unifiedAdmin ? availableCompanies.map(name => <option key={name} value={name}>{name}</option>) : hrScope === "MAIN" ? mainCompanies.map((company) => <option key={company.name} value={company.name}>{company.name}</option>) : <><option value="APP">APP</option><option value="WAIS">WAIS</option></>}</Select></div>
+            <div><span className="mb-1 block text-[11px] text-slate-500">Department</span><Select aria-label="Department filter" value={departmentFilter} onChange={(e) => setDepartmentFilter(e.target.value)} className="h-8 text-xs"><option value="all">All departments</option>{distinct("department").map((value)=><option key={value}>{value}</option>)}</Select></div>
+            <div><span className="mb-1 block text-[11px] text-slate-500">Position</span><Select aria-label="Position filter" value={positionFilter} onChange={(e) => setPositionFilter(e.target.value)} className="h-8 text-xs"><option value="all">All positions</option>{distinct("position").map((value)=><option key={value}>{value}</option>)}</Select></div>
+            <div><span className="mb-1 block text-[11px] text-slate-500">Status</span><Select aria-label="Status filter" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as StatusFilterSelection)} className="h-8 text-xs"><option value="default">Status</option><option value="active">Active</option><option value="inactive">Inactive</option><option value="all">All statuses</option></Select></div>
+            {(unifiedAdmin && adminOffice !== "all" || workspaceFilter !== "all" || departmentFilter !== "all" || statusFilter !== "default" || positionFilter !== "all") && <button type="button" onClick={() => { if (unifiedAdmin) setAdminOffice("all"); setWorkspaceFilter("all"); setDepartmentFilter("all"); setStatusFilter("default"); setPositionFilter("all"); }} className="text-xs font-medium text-brand-700 hover:underline">Clear filters</button>}
+          </FilterPopover>
+          <div className="employee-view-toggle ml-auto inline-flex shrink-0 rounded-md border border-slate-200 p-0.5 dark:border-border-strong"><button type="button" aria-label="List view" aria-pressed={view==="list"} onClick={()=>setView("list")} className={`flex h-7 w-8 items-center justify-center rounded transition-colors ${view==="list"?"bg-brand-700 text-on-brand dark:bg-brand-300 dark:text-white":"bg-transparent text-slate-500 hover:bg-slate-50 dark:text-slate-400 dark:hover:bg-surface-muted"}`}><List className="h-3.5 w-3.5"/></button><button type="button" aria-label="Grid view" aria-pressed={view==="grid"} onClick={()=>setView("grid")} className={`flex h-7 w-8 items-center justify-center rounded transition-colors ${view==="grid"?"bg-brand-700 text-on-brand dark:bg-brand-300 dark:text-white":"bg-transparent text-slate-500 hover:bg-slate-50 dark:text-slate-400 dark:hover:bg-surface-muted"}`}><LayoutGrid className="h-3.5 w-3.5"/></button></div>
         </div>
 
         {loading && employees.length === 0 ? <SkeletonTable rows={6} columns={6} /> : view === "list" ? (

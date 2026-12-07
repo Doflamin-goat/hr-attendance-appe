@@ -1,6 +1,4 @@
 import React, {
-  createContext,
-  useContext,
   useEffect,
   useEffectEvent,
   useMemo,
@@ -9,10 +7,12 @@ import React, {
 } from "react";
 import * as XLSX from "xlsx";
 import ExcelJS from "exceljs";
+import { AttendanceContext } from "./AttendanceContextValue";
 import { computeExcelColumnWidth, sortAttendanceDetailRecords, toExcelCalendarDate } from "../utils/exportRows";
 import { appendComprehensiveReport } from "../utils/comprehensiveReport";
-import { useAuth } from "./AuthContext";
-import { useEmployees } from "./EmployeesContext";
+import { operationError } from "../utils/operationFeedback";
+import { useAuth } from "./useAuth";
+import { useEmployees } from "./useEmployees";
 import { refreshMainServiceAttendance } from "../services/serviceService";
 import {
   clearWorkspaceAttendanceData,
@@ -85,6 +85,7 @@ export interface LateRecord {
 
 export interface ManualLateRecord {
   id: string;
+  workspace?: "APP" | "WAIS";
   name: string;
   date: string;
   timeIn: string;
@@ -99,12 +100,14 @@ export interface ManualLateRecord {
 
 export interface LateSummary {
   name: string;
+  workspace?: "APP" | "WAIS";
   totalLates: number;
   totalMinutesLate: number;
 }
 
 export interface GeneratedUndertime {
   id: string;
+  workspace?: "APP" | "WAIS";
   employeeId?: string;
   name: string;
   date: string;
@@ -130,6 +133,7 @@ export interface GeneratedHalfDay {
 
 export interface Exemption {
   id: string;
+  workspace?: "APP" | "WAIS";
   employeeId?: string;
   name: string;
   reason: string;
@@ -161,6 +165,7 @@ export interface ExemptionPicture {
 
 export interface AbsentRecord {
   id: string;
+  workspace?: "APP" | "WAIS";
   name: string;
   date: string;
   reason: string;
@@ -171,6 +176,7 @@ export interface AbsentRecord {
 
 export interface UndertimeRecord {
   id: string;
+  workspace?: "APP" | "WAIS";
   employeeId?: string;
   name: string;
   date: string;
@@ -212,7 +218,7 @@ interface PersistedAttendanceData {
   selectedDayScope: string;
 }
 
-interface AttendanceState {
+export interface AttendanceState {
   loading: boolean;
   notificationDataIdentity: string | null;
   fileName: string;
@@ -408,11 +414,10 @@ function matchesCurrentScope(
   return matchesDateScope(dateValue, selectedMonthScope, selectedDayScope);
 }
 
-const AttendanceContext = createContext<AttendanceState | undefined>(undefined);
 const STORAGE_KEY_PREFIX = "attendance-system-v6";
 
 export const AttendanceProvider = ({ children }: { children: ReactNode }) => {
-  const { user, workspace, hrScope, role, loading: authLoading } = useAuth();
+  const { user, workspace, hrScope, role, adminWorkspaces, adminOffice, loading: authLoading } = useAuth();
   const userId = user?.id;
   const { activeEmployees } = useEmployees();
 
@@ -449,14 +454,25 @@ export const AttendanceProvider = ({ children }: { children: ReactNode }) => {
       await refreshMainServiceAttendance();
     }
 
-    const [dbData, manualLates, mainDaily] = await Promise.all([
-      loadAttendanceData(workspace),
-      loadManualLateRecords(workspace).catch((error) => {
+    const offices = role === "Admin" && adminWorkspaces.length > 1
+      ? adminOffice === "all" ? adminWorkspaces : adminWorkspaces.filter((office) => office === adminOffice)
+      : [workspace];
+    const [officeData, manualLates, mainDaily] = await Promise.all([
+      Promise.all(offices.map(loadAttendanceData)),
+      Promise.all(offices.map((office) => loadManualLateRecords(office))).then((rows) => rows.flat()).catch((error) => {
         console.error("Failed to load manual late records:", error);
         return [] as ManualLateRecord[];
       }),
-      hrScope === "MAIN" ? loadMainDailyAttendance().catch(() => [] as MainDailyAttendance[]) : Promise.resolve([] as MainDailyAttendance[]),
+      offices.includes("WAIS") ? loadMainDailyAttendance().catch(() => [] as MainDailyAttendance[]) : Promise.resolve([] as MainDailyAttendance[]),
     ]);
+    const dbData = {
+      fileName: officeData[0]?.fileName ?? "",
+      uploadedFiles: officeData.flatMap((data) => data.uploadedFiles).sort((a,b) => b.uploadedAt.localeCompare(a.uploadedAt)),
+      exemptions: officeData.flatMap((data) => data.exemptions),
+      absences: officeData.flatMap((data) => data.absences),
+      manualUndertimes: officeData.flatMap((data) => data.manualUndertimes),
+      readMemoEmployeeNames: officeData.flatMap((data) => data.readMemoEmployeeNames),
+    };
 
     const localData = getStoredData(storageKey);
 
@@ -500,7 +516,7 @@ export const AttendanceProvider = ({ children }: { children: ReactNode }) => {
     return () => {
       isMounted = false;
     };
-  }, [authLoading, workspace, storageKey, userId]);
+  }, [authLoading, workspace, storageKey, userId, adminOffice, adminWorkspaces]);
 
   useEffect(() => {
     if (
@@ -537,6 +553,7 @@ export const AttendanceProvider = ({ children }: { children: ReactNode }) => {
 
     const manualLates: LateRecord[] = manualLateRecordsState.map((record) => ({
       id: record.id,
+      workspace: record.workspace,
       name: record.name,
       date: record.date,
       timeIn: record.timeIn,
@@ -671,22 +688,24 @@ export const AttendanceProvider = ({ children }: { children: ReactNode }) => {
   }, [adjustedLateRecords, selectedMonthScope, selectedDayScope]);
 
   const lateSummary = useMemo<LateSummary[]>(() => {
-    const lateCount: Record<string, { lates: number; minutes: number }> = {};
+    const lateCount: Record<string, { name: string; workspace?: "APP" | "WAIS"; lates: number; minutes: number }> = {};
 
     lateRecords.forEach((record) => {
       const cleanName = record.name.trim();
+      const key = role === "Admin" && adminWorkspaces.length > 1 ? `${record.workspace ?? "unknown"}:${cleanName}` : cleanName;
 
-      if (!lateCount[cleanName]) {
-        lateCount[cleanName] = { lates: 0, minutes: 0 };
+      if (!lateCount[key]) {
+        lateCount[key] = { name: cleanName, workspace: record.workspace, lates: 0, minutes: 0 };
       }
 
-      lateCount[cleanName].lates += 1;
-      lateCount[cleanName].minutes += record.minutesLate;
+      lateCount[key].lates += 1;
+      lateCount[key].minutes += record.minutesLate;
     });
 
     return Object.entries(lateCount)
-      .map(([name, stats]) => ({
-        name,
+      .map(([, stats]) => ({
+        name: stats.name,
+        workspace: stats.workspace,
         totalLates: stats.lates,
         totalMinutesLate: stats.minutes,
       }))
@@ -694,7 +713,7 @@ export const AttendanceProvider = ({ children }: { children: ReactNode }) => {
         if (b.totalLates !== a.totalLates) return b.totalLates - a.totalLates;
         return b.totalMinutesLate - a.totalMinutesLate;
       });
-  }, [lateRecords]);
+  }, [lateRecords, role, adminWorkspaces]);
 
   const generatedUndertimes = useMemo(() => {
     return allGeneratedUndertimes.filter((record) =>
@@ -1033,12 +1052,7 @@ export const AttendanceProvider = ({ children }: { children: ReactNode }) => {
       setSelectedDayScope(absenceDate);
       return { success: true, message: "Absence saved successfully." };
     } catch (error) {
-      const message = describeSupabaseError(error);
-      return { success: false, message: message.includes("An absence record already exists")
-        ? "An absence record already exists for this employee and date."
-        : message.includes("Cannot create Absence")
-          ? message
-          : "The absence could not be saved. Please try again." };
+      return { success: false, message: operationError(error, "save this Absence") };
     }
   };
 
@@ -2295,14 +2309,4 @@ const getTeam = (name: string) => {
       {children}
     </AttendanceContext.Provider>
   );
-};
-
-export const useAttendance = () => {
-  const context = useContext(AttendanceContext);
-
-  if (!context) {
-    throw new Error("useAttendance must be used within an AttendanceProvider");
-  }
-
-  return context;
 };

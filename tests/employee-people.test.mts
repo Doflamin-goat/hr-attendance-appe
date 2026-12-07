@@ -45,7 +45,7 @@ test("profile route and action permissions are scoped",()=>{
   assert.ok(routes.includes('path: "employees/:id"'));
   assert.ok(routes.includes('allowedRoles={["Admin", "HR"]}'));
   assert.match(directory, /<RowActionMenu[\s\S]*?!readOnly && row\.employee/);
-  assert.ok(profile.includes("item.id === id && item.hrScope === hrScope"));
+  assert.ok(profile.includes('item.id === id && (role === "Admin" || item.hrScope === hrScope)'));
   assert.ok(profile.includes("employeeId===employee.id"));
 });
 test("theme reveal uses reduced-motion fallback and ends after transition",()=>{

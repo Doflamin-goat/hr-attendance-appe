@@ -3,7 +3,7 @@ import { Link } from "react-router";
 import { WattsIcon } from "../branding/WattsIcon";
 import { AppFooter } from "./AppFooter";
 import { ThemeToggle } from "../ui";
-import { useAuth } from "../../context/AuthContext";
+import { useAuth } from "../../context/useAuth";
 
 export function PublicInfoPage({ title, description, children }: { title: string; description: string; children: ReactNode }) {
   const { user, loading } = useAuth();

@@ -9,6 +9,10 @@ type Draft = Pick<PersonalTask, "title" | "description" | "dueDate" | "dueTime">
 const emptyDraft: Draft = { title: "", description: "", dueDate: "", dueTime: "" };
 
 export function PersonalTasks({ accountId, workspace, today }: { accountId: string; workspace: string; today: string }) {
+  return <PersonalTasksContent key={personalTaskKey(accountId, workspace)} accountId={accountId} workspace={workspace} today={today} />;
+}
+
+function PersonalTasksContent({ accountId, workspace, today }: { accountId: string; workspace: string; today: string }) {
   const key = personalTaskKey(accountId, workspace);
   const [tasks, setTasks] = useState<PersonalTask[]>(() => readPersonalTasks(key));
   const [editing, setEditing] = useState<string | null>(null);
@@ -16,7 +20,6 @@ export function PersonalTasks({ accountId, workspace, today }: { accountId: stri
   const [showAll, setShowAll] = useState(false);
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const [storageError, setStorageError] = useState(false);
-  useEffect(() => { setTasks(readPersonalTasks(key)); setShowAll(false); setEditing(null); }, [key]);
   useEffect(() => {
     if (editing === null && !showAll && !deleteId) return;
     const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") { setEditing(null); setShowAll(false); setDeleteId(null); } };

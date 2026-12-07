@@ -1,13 +1,12 @@
 import {
-  createContext,
   useCallback,
-  useContext,
   useEffect,
   useMemo,
   useState,
   type ReactNode,
 } from "react";
-import { useAuth } from "./AuthContext";
+import { useAuth } from "./useAuth";
+import { EmployeesContext } from "./EmployeesContextValue";
 import {
   addEmployee as addEmployeeService,
   deactivateEmployee as deactivateEmployeeService,
@@ -20,7 +19,7 @@ import {
   type Workspace,
 } from "../services/employeeService";
 
-interface EmployeesState {
+export interface EmployeesState {
   employees: Employee[];
   activeEmployees: Employee[];
   inactiveEmployees: Employee[];
@@ -38,10 +37,9 @@ interface EmployeesState {
   findActiveByName: (name: string) => Employee | undefined;
 }
 
-const EmployeesContext = createContext<EmployeesState | undefined>(undefined);
 
 export function EmployeesProvider({ children }: { children: ReactNode }) {
-  const { user, email, hrScope, loading: authLoading } = useAuth();
+  const { user, email, hrScope, role, adminWorkspaces, loading: authLoading } = useAuth();
 
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [loading, setLoading] = useState(true);
@@ -58,8 +56,11 @@ export function EmployeesProvider({ children }: { children: ReactNode }) {
 
     try {
       if (!hrScope) { setEmployees([]); return; }
-      const data = await listEmployees(hrScope);
-      setEmployees(data);
+      const scopes = role === "Admin" && adminWorkspaces.length > 1
+        ? adminWorkspaces.map((office) => office === "APP" ? "ITC" as const : "MAIN" as const)
+        : [hrScope];
+      const results = await Promise.all(scopes.map(listEmployees));
+      setEmployees(results.flat().sort((a,b) => a.fullName.localeCompare(b.fullName)));
     } catch (err) {
       console.error("Failed to load employees:", err);
       setError(err instanceof Error ? err.message : "Failed to load employees");
@@ -67,7 +68,7 @@ export function EmployeesProvider({ children }: { children: ReactNode }) {
     } finally {
       setLoading(false);
     }
-  }, [hrScope]);
+  }, [hrScope, role, adminWorkspaces]);
 
   useEffect(() => {
     if (authLoading) return;
@@ -192,14 +193,6 @@ export function EmployeesProvider({ children }: { children: ReactNode }) {
       {children}
     </EmployeesContext.Provider>
   );
-}
-
-export function useEmployees() {
-  const ctx = useContext(EmployeesContext);
-  if (!ctx) {
-    throw new Error("useEmployees must be used within an EmployeesProvider");
-  }
-  return ctx;
 }
 
 export type { Workspace };

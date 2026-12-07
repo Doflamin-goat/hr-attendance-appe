@@ -1,8 +1,7 @@
 import { flushSync } from "react-dom";
+import { ThemeContext } from "./ThemeContextValue";
 import {
-  createContext,
   useCallback,
-  useContext,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -14,7 +13,7 @@ import {
 export type Theme = "light" | "dark";
 export type ThemeMode = Theme | "system";
 
-type ThemeContextValue = {
+export type ThemeContextValue = {
   theme: Theme;
   mode: ThemeMode;
   setMode: (mode: ThemeMode) => void;
@@ -28,7 +27,6 @@ const rootAnimationsDisabled = () => document.documentElement.classList.contains
 function readMode(): ThemeMode { try { const value = window.localStorage.getItem(MODE_KEY); return value === "system" || value === "light" || value === "dark" ? value : readStoredTheme(); } catch { return "light"; } }
 const systemTheme = (): Theme => window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
 
-const ThemeContext = createContext<ThemeContextValue | undefined>(undefined);
 
 function readStoredTheme(): Theme {
   if (typeof window === "undefined") return "light";
@@ -214,12 +212,4 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   return (
     <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>
   );
-}
-
-export function useTheme(): ThemeContextValue {
-  const ctx = useContext(ThemeContext);
-  if (!ctx) {
-    throw new Error("useTheme must be used within a ThemeProvider");
-  }
-  return ctx;
 }

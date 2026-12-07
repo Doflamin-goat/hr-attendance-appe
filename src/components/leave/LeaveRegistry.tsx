@@ -1,14 +1,15 @@
 import { useMemo, useState } from "react";
 import { Eye, Save } from "lucide-react";
-import { useAuth } from "../../context/AuthContext";
+import { useAuth } from "../../context/useAuth";
 import type { Employee } from "../../services/employeeService";
 import { cancelPendingLeaveRequest, removeLeaveRequest, setEmployeeRemainingLeave, setEmployeeVLEntitlement, type EmployeeLeaveAdjustment, type EmployeeVLEntitlement, type LeaveRequest } from "../../services/leaveService";
 import { adjustmentPartsToMinutes, ANNUAL_LEAVE_ENTITLEMENT_MINUTES, leaveBucketTotals, formatLeaveNormalizedUnits, LEAVE_WORKDAY_MINUTES, LEAVE_NORMALIZED_UNITS_PER_MINUTE } from "../../utils/leaveRules";
-import { AlertMessage, Button, Card, EmptyState, Input, SectionHeader, Select } from "../ui";
+import { AlertMessage, Button, Card, ConfirmModal, EmptyState, Input, SectionHeader, Select } from "../ui";
 import { EmployeeAvatar } from "../employees/EmployeeAvatar";
 import { EmployeeFilterCombobox } from "../employees/EmployeeFilterCombobox";
 import { LeaveHistoryModal } from "./LeaveHistoryModal";
 import { ServiceModal } from "../ServiceModal";
+import { operationError } from "../../utils/operationFeedback";
 
 type Props = {
   employees: Employee[];
@@ -46,6 +47,8 @@ export function LeaveRegistry({ employees, requests, historyRequests, adjustment
   const [vlDraft, setVLDraft] = useState<Draft>(parts(0));
   const [activeEditor, setActiveEditor] = useState<"sil" | "vl" | null>(null);
   const [feedback, setFeedback] = useState<{ type: "success" | "error"; message: string } | null>(null);
+  const [pendingRequest, setPendingRequest] = useState<LeaveRequest | null>(null);
+  const [removalReason, setRemovalReason] = useState("");
   const yearNumber = Number(year);
   const years = useMemo(() => Array.from(new Set([String(new Date().getFullYear()), ...historyRequests.map((item) => item.leaveDate.slice(0, 4)), ...adjustments.map((item) => String(item.leaveYear))])).sort((a, b) => b.localeCompare(a)), [historyRequests, adjustments]);
   const visibleEmployees = useMemo(() => employees.filter((employee) => hrScope === "ITC" ? !filterEmployeeId || employee.id === filterEmployeeId : employee.fullName.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())), [employees, filterEmployeeId, hrScope, search]);
@@ -77,7 +80,7 @@ export function LeaveRegistry({ employees, requests, historyRequests, adjustment
       await onAdjustmentSaved?.();
       setFeedback({ type: "success", message: "VL entitlement updated." });
       setActiveEditor(null);
-    } catch (error) { setFeedback({ type: "error", message: error instanceof Error ? error.message : "Could not save VL entitlement." }); }
+    } catch (error) { setFeedback({ type: "error", message: operationError(error, "save VL entitlement") }); }
     finally { setBusy(false); }
   };
 
@@ -95,25 +98,27 @@ export function LeaveRegistry({ employees, requests, historyRequests, adjustment
       await onAdjustmentSaved?.();
       setFeedback({ type: "success", message: "SIL balance updated successfully." });
       setActiveEditor(null);
-    } catch (error) { setFeedback({ type: "error", message: error instanceof Error ? error.message : "Could not save SIL balance." }); }
+    } catch (error) { setFeedback({ type: "error", message: operationError(error, "save SIL balance") }); }
     finally { setBusy(false); }
   };
 
-  const changeRequest = async (item: LeaveRequest) => {
+  const changeRequest = (item: LeaveRequest) => { setFeedback(null); setRemovalReason(""); setPendingRequest(item); };
+  const confirmRequestChange = async () => {
+    const item = pendingRequest;
+    if (!item) return;
+    setBusy(true);
+    try {
     if (item.status === "pending") {
-      if (!window.confirm("Cancel this pending leave request?")) return;
-      try { await cancelPendingLeaveRequest(item.id); await onAdjustmentSaved?.(); window.dispatchEvent(new Event("attendance-notifications-changed")); setFeedback({ type: "success", message: "Pending leave request cancelled." }); }
-      catch (error) { setFeedback({ type: "error", message: error instanceof Error ? error.message : "Could not cancel leave request." }); }
-      return;
+      await cancelPendingLeaveRequest(item.id); await onAdjustmentSaved?.(); window.dispatchEvent(new Event("attendance-notifications-changed")); setFeedback({ type: "success", message: "Pending leave request cancelled." });
     }
     if (item.status === "approved" || item.status === "rejected") {
       const approved = item.status === "approved";
-      if (!window.confirm(approved ? "Remove this approved leave record? Its duration will be restored to the derived balance." : "Remove this rejected leave record from active history?")) return;
-      const reason = window.prompt(`Enter the reason for removing this ${item.status} leave record:`)?.trim();
-      if (!reason) { setFeedback({ type: "error", message: "A removal reason is required." }); return; }
-      try { await removeLeaveRequest(item.id, reason); await onAdjustmentSaved?.(); window.dispatchEvent(new Event("attendance-notifications-changed")); setFeedback({ type: "success", message: approved ? "Approved leave removed and balance recalculated." : "Rejected leave removed from active history." }); }
-      catch (error) { setFeedback({ type: "error", message: error instanceof Error ? error.message : "Could not remove leave request." }); }
+      if (!removalReason.trim()) return;
+      await removeLeaveRequest(item.id, removalReason.trim()); await onAdjustmentSaved?.(); window.dispatchEvent(new Event("attendance-notifications-changed")); setFeedback({ type: "success", message: approved ? "Approved leave removed and balance recalculated." : "Rejected leave removed from active history." });
     }
+    setPendingRequest(null);
+    } catch (error) { setFeedback({ type: "error", message: operationError(error, "change this Leave request") }); }
+    finally { setBusy(false); }
   };
 
   return <div className="min-w-0 space-y-5">
@@ -176,5 +181,15 @@ export function LeaveRegistry({ employees, requests, historyRequests, adjustment
       </div>
     </ServiceModal>}
     {selected && <LeaveHistoryModal employeeName={selected.fullName} requests={selectedHistory} canEditAdjustments={canEditAdjustments} currentUserId={user?.id} onClose={() => setSelectedId(null)} onChangeRequest={(item) => void changeRequest(item)} />}
+    <ConfirmModal open={pendingRequest?.status === "pending"} title="Cancel Pending Leave?" tone="warning"
+      description={pendingRequest ? <span>Cancel the pending {pendingRequest.leaveType} Leave for {pendingRequest.leaveDate}? The request will leave the active approval queue.{feedback?.type === "error" && <span className="mt-2 block text-danger-600">{feedback.message}</span>}</span> : undefined}
+      confirmLabel="Cancel Leave" loading={busy} onConfirm={() => void confirmRequestChange()} onCancel={() => setPendingRequest(null)}/>
+    {pendingRequest && (pendingRequest.status === "approved" || pendingRequest.status === "rejected") && <ServiceModal compact title={`Remove ${pendingRequest.status === "approved" ? "Approved" : "Rejected"} Leave`} onClose={() => !busy && setPendingRequest(null)}>
+      <div className="space-y-4"><p className="text-sm text-slate-600 dark:text-slate-300">{pendingRequest.leaveType} Leave on {pendingRequest.leaveDate}. {pendingRequest.status === "approved" ? "The derived balance will be recalculated." : "This record will leave active history."}</p>
+        <Input label="Removal Reason" required value={removalReason} onChange={event => setRemovalReason(event.target.value)} />
+        {feedback?.type === "error" && <AlertMessage tone="error" title="Leave not removed" message={feedback.message} />}
+        <div className="flex justify-end gap-2"><Button variant="secondary" onClick={() => setPendingRequest(null)}>Keep Record</Button><Button variant="danger" disabled={!removalReason.trim() || busy} onClick={() => void confirmRequestChange()}>Remove Leave</Button></div>
+      </div>
+    </ServiceModal>}
   </div>;
 }

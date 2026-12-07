@@ -64,6 +64,80 @@ test("Employees and Suspension share the anchored portal action menu", () => {
   assert.match(menu, /dark:bg-surface/);
 });
 
+test("Suspension deletion stays in the HR impact-preview and soft-restore flow", () => {
+  const page = read("../src/pages/Suspension.tsx");
+  const service = read("../src/services/suspensionService.ts");
+  const recycleBin = read("../src/pages/RecycleBin.tsx");
+  assert.match(page, /label: "Delete Suspension"[\s\S]*?onSelect: \(\) => openRecovery\("trash", record\)/);
+  assert.match(page, /recoveryAction\.record\.dates\.filter\(item => item\.state === "effective"\)/);
+  assert.match(page, /suspensionCorrectionImpact\(recoveryAction\.record\.id, dates\)/);
+  assert.match(page, /const reason = recoveryAction\.kind === "trash" \? deletionReason\(recoveryAction\.reason\) : recoveryAction\.reason/);
+  assert.match(page, /deleteSuspension\(recoveryAction\.record\.id, reason, recoveryAction\.impact!\)/);
+  assert.match(page, /Deletion Reason/);
+  assert.match(service, /rpc\("delete_suspension", \{[\s\S]*?p_confirm_impact: true, p_expected_impact: impact/);
+  assert.match(recycleBin, /restoreSuspension\(suspensionRestore\.row\.id, suspensionRestore\.reason, suspensionRestore\.impact\)/);
+});
+
+test("stored attendance deletion confirmation uses an aligned, theme-aware summary", () => {
+  const page = read("../src/pages/Suspension.tsx");
+  const modal = read("../src/components/ui/ConfirmModal.tsx");
+  assert.match(page, /wide=\{!!recoveryAction\?\.storedSource\}/);
+  assert.match(modal, /wide \? "max-w-\[480px\]" : "max-w-md"/);
+  assert.match(modal, /content && <div[^>]*>\{content\}<\/div>/);
+  assert.match(page, /\["Employee", recoveryAction\.storedSource\.employee_name\]/);
+  assert.match(page, /\["HR Office", recoveryAction\.record\.hrScope/);
+  for (const label of ["Attendance Date", "Record Type", "Time In", "Late Duration", "Source File"])
+    assert.ok(page.includes(label), `${label} appears in the confirmation`);
+  assert.match(page, /grid-cols-\[110px_minmax\(0,1fr\)\]/);
+  assert.match(page, /displayClock\(recoveryAction\.storedSource\.time_in\)/);
+  assert.match(page, /hour % 12 \|\| 12/);
+  assert.match(page, /One valid attendance record will be restored/);
+  assert.match(page, /deleted-upload.*duplicates will.*Recycle Bin/);
+  assert.match(page, /recoveryAction\?\.storedSource \? "Restore & Delete"/);
+  assert.match(modal, /dark:bg-surface-muted/);
+  assert.match(page, /dark:text-slate-100/);
+});
+
+test("initial Delete Suspension dialog is compact without changing the recovery confirmation", () => {
+  const page = read("../src/pages/Suspension.tsx");
+  const modal = read("../src/components/ServiceModal.tsx");
+  assert.match(page, /const compactDelete = recoveryAction\?\.kind === "trash" && !recoveryAction\.evidenceSource/);
+  assert.match(page, /<ServiceModal compact narrow=\{compactDelete\} compactContent=\{compactDelete\}/);
+  assert.match(modal, /narrow \? "sm:max-w-\[400px\]"/);
+  assert.match(page, /Enter a reason for deleting this suspension\./);
+  assert.match(page, /rows=\{compactDelete \? 2 : 3\}/);
+  assert.match(page, /compactDelete \? "resize-none" : ""/);
+  assert.match(page, /size=\{compactDelete \? "sm" : "md"\}/);
+  assert.match(page, /wide=\{!!recoveryAction\?\.storedSource\}/);
+  assert.match(page, /recoveryAction\?\.storedSource \? "Restore & Delete"/);
+});
+
+test("deletion reason is optional while cancellation and correction remain reason-gated", () => {
+  const page = read("../src/pages/Suspension.tsx");
+  assert.match(page, /deletionReason = \(reason: string\) => reason\.trim\(\) \|\| "No reason provided"/);
+  assert.match(page, /required=\{recoveryAction\.kind !== "trash"\}/);
+  assert.match(page, /Deletion Reason \(Optional\)/);
+  assert.match(page, /If blank, “No reason provided” is recorded in the audit history/);
+  assert.match(page, /disabled=\{busy \|\| \(recoveryAction\.kind !== "trash" && !recoveryAction\.reason\.trim\(\)\)\}/);
+  assert.match(page, /const reason = recoveryAction\.kind === "trash" \? deletionReason\(recoveryAction\.reason\) : recoveryAction\.reason/);
+  assert.match(page, /deleteSuspensionWithStoredAppLate\(recoveryAction\.record\.id, reason,/);
+  assert.match(page, /deleteSuspensionWithVerifiedAppLate\(recoveryAction\.record\.id, reason,/);
+  assert.match(page, /deleteSuspension\(recoveryAction\.record\.id, reason,/);
+  assert.match(page, /recoveryAction\.kind !== "trash" && !recoveryAction\.reason\.trim\(\)/);
+});
+
+test("Suspension Details keeps information and Edit while actions stay in the menu", () => {
+  const page = read("../src/pages/Suspension.tsx");
+  const details = page.match(/\{detail && <div[\s\S]*?\{form && <ServiceModal/)?.[0] ?? "";
+  assert.match(details, /Suspension Details/);
+  assert.match(details, /aria-label="Close details"/);
+  assert.match(details, /onClick=\{\(\) => openForm\(detail\)\}[\s\S]*?>Edit<\/button>/);
+  assert.match(details, /length === 1 \? "day" : "days"/);
+  assert.doesNotMatch(details, /Cancel upcoming|Move to Recycle Bin|correctServedDate/);
+  assert.match(page, /label: "Cancel Suspension"/);
+  assert.match(page, /label: "Delete Suspension"/);
+});
+
 test("Suspension registry groups employee details and uses compact schedule and status styling", () => {
   const page = read("../src/pages/Suspension.tsx");
   assert.match(page, /\["Employee", "Suspension Schedule", "Offense", "Duration", "Status", "Actions"\]/);

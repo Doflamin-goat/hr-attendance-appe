@@ -1,6 +1,4 @@
 import {
-  createContext,
-  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -11,17 +9,21 @@ import type { Session, User } from "@supabase/supabase-js";
 import { supabase, supabaseConfigError } from "../lib/supabase";
 import { clearEmployeePhotoCache } from "../services/employeeService";
 
-type Workspace = "APP" | "WAIS";
+export type Workspace = "APP" | "WAIS";
+export type AdminOffice = "all" | Workspace;
 export type HrScope = "ITC" | "MAIN";
 export type AppRole = "Admin" | "HR";
 
-interface AuthState {
+export interface AuthState {
   user: User | null;
   session: Session | null;
   loading: boolean;
   workspace: Workspace | null;
   hrScope: HrScope | null;
   role: AppRole | null;
+  adminWorkspaces: Workspace[];
+  adminOffice: AdminOffice;
+  setAdminOffice: (office: AdminOffice) => void;
   email: string | null;
   configError: string;
   signIn: (
@@ -31,7 +33,7 @@ interface AuthState {
   signOut: () => Promise<void>;
 }
 
-const AuthContext = createContext<AuthState | undefined>(undefined);
+import { AuthContext } from "./AuthContextValue";
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
@@ -40,6 +42,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
   const [hrScope, setHrScope] = useState<HrScope | null>(null);
   const [role, setRole] = useState<AppRole | null>(null);
+  const [adminWorkspaces, setAdminWorkspaces] = useState<Workspace[]>([]);
+  const [adminOffice, setAdminOffice] = useState<AdminOffice>("all");
   const [email, setEmail] = useState<string | null>(null);
   const photoCacheScope = useRef<string | null>(null);
 
@@ -56,6 +60,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setWorkspace(null);
       setHrScope(null);
       setRole(null);
+      setAdminWorkspaces([]);
+      setAdminOffice("all");
       setEmail(authUser?.email ?? null);
       return;
     }
@@ -69,6 +75,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (error || !data) {
       setWorkspace(null);
       setRole(null);
+      setAdminWorkspaces([]);
+      setAdminOffice("all");
       setEmail(authUser.email ?? null);
       return;
     }
@@ -76,6 +84,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setWorkspace(data.workspace as Workspace);
     setHrScope(data.workspace === "WAIS" ? "MAIN" : "ITC");
     setRole(data.role === "Admin" || data.role === "HR" ? data.role : null);
+    if (data.role === "Admin") {
+      // The profile office keeps existing Admin accounts working before and after 081.
+      // Additional offices are exposed only by explicit server-side memberships.
+      const own = data.workspace === "APP" || data.workspace === "WAIS" ? [data.workspace as Workspace] : [];
+      const { data: memberships } = await supabase.from("admin_workspace_memberships")
+        .select("workspace,hr_scope").eq("user_id", authUser.id);
+      const offices = [...new Set([...own, ...(memberships ?? [])
+        .filter((m) => (m.workspace === "APP" && m.hr_scope === "ITC") || (m.workspace === "WAIS" && m.hr_scope === "MAIN"))
+        .map((m) => m.workspace as Workspace)])];
+      setAdminWorkspaces(offices);
+      setAdminOffice(offices.length > 1 ? "all" : offices[0] ?? "all");
+    } else {
+      setAdminWorkspaces([]);
+      setAdminOffice("all");
+    }
     setEmail(data.email ?? authUser.email ?? null);
   }
 
@@ -164,23 +187,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       workspace,
       hrScope,
       role,
+      adminWorkspaces,
+      adminOffice,
+      setAdminOffice,
       email,
       configError: supabaseConfigError,
       signIn,
       signOut,
     }),
-    [user, session, loading, workspace, hrScope, role, email]
+    [user, session, loading, workspace, hrScope, role, adminWorkspaces, adminOffice, email]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
-}
-
-export function useAuth() {
-  const context = useContext(AuthContext);
-
-  if (!context) {
-    throw new Error("useAuth must be used inside AuthProvider.");
-  }
-
-  return context;
 }

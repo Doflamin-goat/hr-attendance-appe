@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { useEmployees } from "../../context/EmployeesContext";
+import { useEmployees } from "../../context/useEmployees";
 import {
   getCachedEmployeePhotoUrl,
   getEmployeePhotoUrl,
@@ -15,15 +15,16 @@ type Props = {
   profilePhotoPath?: string | null;
   size?: "sm" | "md" | "lg";
   className?: string;
+  allowNameMatch?: boolean;
 };
 
 function employeeInitials(name: string) {
   return name.replace(/,/g, " ").split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0]?.toUpperCase()).join("") || "?";
 }
 
-export function EmployeeAvatar({ employeeId, name, profilePhotoPath, size = "md", className = "" }: Props) {
+export function EmployeeAvatar({ employeeId, name, profilePhotoPath, size = "md", className = "", allowNameMatch = true }: Props) {
   const { employees } = useEmployees();
-  const employee = useMemo(() => employees.find((item) => employeeId ? item.id === employeeId : normalizeEmployeeName(item.fullName) === normalizeEmployeeName(name)), [employeeId, employees, name]);
+  const employee = useMemo(() => employees.find((item) => employeeId ? item.id === employeeId : allowNameMatch && normalizeEmployeeName(item.fullName) === normalizeEmployeeName(name)), [employeeId, employees, name, allowNameMatch]);
   const path = profilePhotoPath !== undefined ? profilePhotoPath : employee?.profilePhotoPath ?? null;
   const [photo, setPhoto] = useState<{ path: string; url: string } | null>(() => {
     if (!path) return null;

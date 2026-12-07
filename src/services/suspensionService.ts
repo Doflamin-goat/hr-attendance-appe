@@ -12,6 +12,17 @@ export type SuspensionCorrectionImpact = {
   date: string; existing_records: number; prevented_records: number;
   source_files: string[]; app_punches: number; main_punches: number;
 };
+export type VerifiedAppLateSource = {
+  date: string; source_file_id: string; source_file_name: string;
+  time_in: string; deleted_source_count: number;
+};
+export type StoredAppLateSource = VerifiedAppLateSource & {
+  employee_name: string; late_seconds: number; record_type: "Late Record";
+};
+export type VerifiedAppLateEvidence = {
+  date: string; source_file_id: string; sheet_name: string;
+  row_number: string; time_in: string; confirmed: true;
+};
 export type DeletedSuspension = {
   id: string; employee_id: string; workspace: "APP" | "WAIS"; hr_scope: "ITC" | "MAIN";
   reason: string; deleted_at: string; deleted_by: string; effective_dates: string[];
@@ -81,6 +92,34 @@ export async function deleteSuspension(id: string, reason: string, impact: Suspe
   });
   if (error) throw new Error(error.message);
 }
+export async function previewVerifiedAppLate(id: string, date: string): Promise<VerifiedAppLateSource> {
+  const { data, error } = await db().rpc("suspension_verified_app_late_preview", { p_id: id, p_date: date });
+  if (error) throw new Error(error.message);
+  return data as VerifiedAppLateSource;
+}
+export async function previewStoredAppLate(id: string, date: string): Promise<StoredAppLateSource> {
+  const { data, error } = await db().rpc("suspension_stored_app_late_preview", { p_id: id, p_date: date });
+  if (error) throw new Error(error.message);
+  return data as StoredAppLateSource;
+}
+export async function deleteSuspensionWithStoredAppLate(id: string, reason: string,
+  impact: SuspensionCorrectionImpact[], source: StoredAppLateSource): Promise<void> {
+  const { error } = await db().rpc("delete_suspension_stored_app_late", {
+    p_id: id, p_reason: reason.trim(), p_confirm_impact: true,
+    p_expected_impact: impact,
+    p_verified_app_late: { date: source.date, source_file_id: source.source_file_id,
+      time_in: source.time_in, evidence_mode: "stored_snapshot", confirmed: true },
+  });
+  if (error) throw new Error(error.message);
+}
+export async function deleteSuspensionWithVerifiedAppLate(id: string, reason: string,
+  impact: SuspensionCorrectionImpact[], evidence: VerifiedAppLateEvidence): Promise<void> {
+  const { error } = await db().rpc("delete_suspension_verified_app_late", {
+    p_id: id, p_reason: reason.trim(), p_confirm_impact: true,
+    p_expected_impact: impact, p_verified_app_late: evidence,
+  });
+  if (error) throw new Error(error.message);
+}
 export async function listDeletedSuspensions(): Promise<DeletedSuspension[]> {
   const { data, error } = await db().rpc("list_deleted_suspensions");
   if (error) throw new Error(error.message);
@@ -96,6 +135,12 @@ export async function restoreSuspension(id: string, reason: string, impact: Susp
     p_id: id, p_reason: reason.trim(), p_confirm_impact: true, p_expected_impact: impact,
   });
   if (error) throw new Error(error.message);
+}
+export async function permanentlyDeleteSuspension(id: string, reason: string): Promise<void> {
+  const { error } = await db().rpc("permanently_delete_suspension", {
+    p_id: id, p_reason: reason.trim() || null,
+  });
+  if (error) throw error;
 }
 export async function activeSuspensionCount(): Promise<number> {
   const { data, error } = await db().rpc("active_suspension_count");

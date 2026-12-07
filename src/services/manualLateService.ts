@@ -45,6 +45,7 @@ function rowId(value: unknown): string {
 function mapRow(row: Record<string, unknown>): ManualLateRecord {
   return {
     id: rowId(row.id),
+    workspace: row.workspace === "WAIS" ? "WAIS" : "APP",
     name: String(row.employee_name ?? ""),
     date: toDisplayDate(String(row.work_date ?? "")),
     timeIn: String(row.time_in ?? ""),

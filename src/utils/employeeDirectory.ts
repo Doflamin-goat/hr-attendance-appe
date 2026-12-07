@@ -1,4 +1,7 @@
 import type { Employee } from "../services/employeeService";
+export function unifiedAdminCompany(employee: Pick<Employee,"workspace"|"employer">): string {
+  return employee.employer === "WATTS APP" ? "APP" : employee.employer;
+}
 export function employeeDirectoryDistribution(employees: Pick<Employee,"id"|"employer"|"employmentStatus"|"isDeleted">[]) {
   const unique = [...new Map(employees.map((employee) => [employee.id, employee])).values()];
   const active = unique.filter((employee) => !employee.isDeleted && employee.employmentStatus === "active");

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
+import { LOGIN_ACCOUNTS, resolveLoginAccount } from "../src/utils/loginAccounts.ts";
 
 test("login redesign retains existing authentication and adds theme-aware presentation", () => {
   const page = readFileSync(new URL("../src/pages/LoginPage.tsx", import.meta.url), "utf8");
@@ -15,4 +16,12 @@ test("login redesign retains existing authentication and adds theme-aware presen
   assert.match(page, /lg:grid-cols-\[45fr_55fr\]/);
   assert.match(styles, /prefers-reduced-motion: reduce/);
   assert.match(styles, /login-float/);
+});
+
+test("single Admin option uses APP Admin while both HR options and remembered selections remain valid", () => {
+  assert.deepEqual(LOGIN_ACCOUNTS.map(({ label }) => label), ["ADMIN", "APP HR", "WAIS HR"]);
+  assert.equal(LOGIN_ACCOUNTS.find(({ label }) => label === "ADMIN")?.email, "app.admin@attendance.local");
+  assert.equal(resolveLoginAccount("wais.admin@attendance.local"), "app.admin@attendance.local");
+  assert.equal(resolveLoginAccount("wais@attendance.local"), "wais@attendance.local");
+  assert.equal(resolveLoginAccount("unknown@attendance.local"), "app@attendance.local");
 });

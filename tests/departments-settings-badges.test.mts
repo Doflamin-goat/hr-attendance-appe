@@ -2,35 +2,43 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { featureReleases } from "../src/config/featureReleases.ts";
-import { badgeStorageKey, featureAvailable, firstSeenBadge, manilaDate, millisecondsUntilManilaMidnight } from "../src/utils/newFeatureBadges.ts";
+import { badgeStorageKey, featureAvailable, firstSeenBadge, manilaDate, millisecondsUntilBadgeExpiry } from "../src/utils/newFeatureBadges.ts";
 import { groupDepartments } from "../src/utils/departments.ts";
 import { readPreferences, preferenceKey } from "../src/utils/preferences.ts";
 import { formatPreferredDate, formatPreferredTime } from "../src/utils/displayPreferences.ts";
 
 const source=(path:string)=>readFileSync(new URL(`../${path}`,import.meta.url),"utf8");
 const store=()=>{const map=new Map<string,string>();return {getItem:(key:string)=>map.get(key)??null,setItem:(key:string,value:string)=>{map.set(key,value);}};};
-test("four configured badges preview locally and stay unreleased in production",()=>{
+test("four configured badges become available in production only on authorized menus",()=>{
   assert.deepEqual(featureReleases.map(f=>f.id),["calendar","departments","settings","suspension"]);
-  for(const feature of featureReleases){assert.equal(featureAvailable(feature,true),true);assert.equal(featureAvailable(feature,false),false);}
+  for(const feature of featureReleases){assert.equal(featureAvailable(feature),true);}
+  assert.equal(featureAvailable({...featureReleases[0],releasedAt:"2099-01-01T00:00:00Z"}),false);
 });
-test("first visible authorized presentation persists for the Manila day and expires at midnight",()=>{
+test("first authorized availability persists across reloads and expires after exactly 24 hours",()=>{
   const feature=featureReleases[0];const storage=store();
-  const monday=new Date("2026-11-30T03:00:00Z");const late=new Date("2026-11-30T15:59:59Z");const tuesday=new Date("2026-11-30T16:00:00Z");
+  const monday=new Date("2026-11-30T03:00:00Z");const late=new Date("2026-12-01T02:59:59Z");const tuesday=new Date("2026-12-01T03:00:00Z");
   assert.equal(manilaDate(monday),"2026-11-30");
-  assert.equal(firstSeenBadge(feature,"hr",false,true,storage,monday),false);
-  assert.equal(storage.getItem(badgeStorageKey("hr",feature,true)),null);
-  assert.equal(firstSeenBadge(feature,"hr",true,true,storage,monday),true);
-  assert.equal(firstSeenBadge(feature,"hr",true,true,storage,late),true);
-  assert.equal(firstSeenBadge(feature,"hr",true,true,storage,tuesday),false);
-  assert.equal(millisecondsUntilManilaMidnight(late)<1100,true);
+  assert.equal(firstSeenBadge(feature,"hr",false,storage,monday),false);
+  assert.equal(storage.getItem(badgeStorageKey("hr",feature)),null);
+  assert.equal(firstSeenBadge(feature,"hr",true,storage,monday),true);
+  assert.equal(storage.getItem(badgeStorageKey("hr",feature)),monday.toISOString());
+  assert.equal(firstSeenBadge(feature,"hr",true,storage,late),true);
+  assert.equal(firstSeenBadge(feature,"hr",true,storage,tuesday),false);
+  assert.equal(millisecondsUntilBadgeExpiry(feature,"hr",storage,late),1000);
 });
-test("account, release and environment histories remain independent",()=>{
+test("account and release histories stay independent while deployment keeps the timer",()=>{
   const f={...featureReleases[1],releasedAt:"2026-11-01T00:00:00Z"};const storage=store();const now=new Date("2026-11-30T04:00:00Z");
-  assert.equal(firstSeenBadge(f,"hr",true,false,storage,now),true);
-  assert.equal(firstSeenBadge(f,"admin",true,false,storage,now),true);
-  assert.equal(firstSeenBadge(f,"hr",true,true,storage,now),true);
-  assert.notEqual(badgeStorageKey("hr",f,true),badgeStorageKey("hr",f,false));
-  assert.equal(firstSeenBadge({...f,releaseId:"departments-v2"},"hr",true,false,storage,now),true);
+  assert.equal(firstSeenBadge(f,"hr",true,storage,now),true);
+  assert.equal(firstSeenBadge(f,"admin",true,storage,now),true);
+  assert.equal(firstSeenBadge(f,"hr",true,storage,now),true);
+  assert.equal(firstSeenBadge(f,"hr",true,storage,new Date(now.getTime()+86400000)),false);
+  assert.equal(firstSeenBadge({...f,releaseId:"departments-v2"},"hr",true,storage,now),true);
+});
+test("legacy date-only history cannot be extended by the upgrade",()=>{
+  const feature=featureReleases[0];const storage=store();
+  storage.setItem(`watts.feature-first-seen.v1:dev:hr:${feature.id}:${feature.releaseId}`,"2026-11-30");
+  assert.equal(firstSeenBadge(feature,"hr",true,storage,new Date("2026-12-01T00:00:00Z")),false);
+  assert.equal(storage.getItem(badgeStorageKey("hr",feature)),"2026-11-29T16:00:00.000Z");
 });
 test("departments use actual employer for company counts without changing workspace membership",()=>{
   const people=[{id:"1",department:"Operations",workspace:"APP",employer:"WAIS",employmentStatus:"active",isDeleted:false},{id:"2",department:null,workspace:"WAIS",employer:"APP",employmentStatus:"inactive",isDeleted:false},{id:"3",department:"Operations",workspace:"WAIS",employer:"APP",employmentStatus:"active",isDeleted:false},{id:"4",department:"Operations",workspace:"APP",employer:"WAIS",employmentStatus:"active",isDeleted:false}];
@@ -42,7 +50,8 @@ test("departments use actual employer for company counts without changing worksp
 });
 test("department records are ID linked and protected routes stay scoped",()=>{
   const profile=source("src/pages/DepartmentProfilePage.tsx");const routes=source("src/app/routes.tsx");
-  assert.match(profile,/ids\.has\(r\.employeeId\)/);assert.match(profile,/listServiceEvents\(workspace\)/);
+  assert.match(profile,/ids\.has\(r\.employeeId\)/);assert.match(profile,/recordWorkspaces\.map\(scope=>listServiceEvents\(scope\)\)/);
+  assert.match(profile,/adminOffice==="all"\|\|e\.workspace===adminOffice/);
   assert.match(routes,/path: "departments".*allowedRoles=\{\["Admin", "HR"\]\}/);
   assert.match(routes,/path: "settings".*allowedRoles=\{\["Admin", "HR"\]\}/);
 });
@@ -62,8 +71,8 @@ test("preferences are account scoped, recover from corrupt storage, and format d
 });
 test("reset preferences keeps first-seen badge history",()=>{
   const storage=store();const feature=featureReleases[2];const monday=new Date("2026-11-30T04:00:00Z");
-  firstSeenBadge(feature,"hr",true,true,storage,monday);
+  firstSeenBadge(feature,"hr",true,storage,monday);
   storage.setItem(preferenceKey("hr"),JSON.stringify({rows:50}));
   storage.setItem(preferenceKey("hr"),JSON.stringify({rows:10}));
-  assert.equal(firstSeenBadge(feature,"hr",true,true,storage,new Date("2026-11-30T16:00:00Z")),false);
+  assert.equal(firstSeenBadge(feature,"hr",true,storage,new Date("2026-12-01T04:00:00Z")),false);
 });

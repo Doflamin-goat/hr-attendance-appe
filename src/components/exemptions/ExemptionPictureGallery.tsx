@@ -52,7 +52,7 @@ function PictureViewer({
           </div>
           <button ref={closeRef} type="button" onClick={onClose} aria-label="Close picture viewer" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-slate-600 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"><X className="h-5 w-5" /></button>
         </header>
-        <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-slate-950 px-2 py-3 sm:px-12 sm:py-5">
+        <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-on-white px-2 py-3 sm:px-12 sm:py-5">
           {picture && !imageFailed && <img src={picture.url} alt={`Evidence picture ${index + 1} for ${employeeName}`} onLoad={() => setImageState({ url: picture.url, loading: false, failed: false })} onError={() => setImageState({ url: picture.url, loading: false, failed: true })} className={`max-h-[calc(92vh-170px)] max-w-full object-contain transition-opacity ${imageLoading ? "opacity-0" : "opacity-100"}`} />}
           {imageLoading && !imageFailed && <div className="absolute flex items-center gap-2 text-sm text-white/80" role="status"><LoaderCircle className="h-5 w-5 animate-spin" />Loading picture…</div>}
           {imageFailed && <div className="flex flex-col items-center gap-2 px-4 text-center text-sm text-white/80" role="status"><ImagePlus className="h-8 w-8" /><span>This picture could not be loaded.</span></div>}

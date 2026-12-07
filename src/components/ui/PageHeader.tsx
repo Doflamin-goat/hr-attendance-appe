@@ -19,7 +19,7 @@ export function PageHeader({
 }: Props) {
   return (
     <div
-      className={`flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between ${className}`}
+      className={`flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between ${className}`}
     >
       <div className="min-w-0">
         <h1 className="text-[26px] font-semibold tracking-tight text-slate-900 leading-tight">
@@ -34,12 +34,12 @@ export function PageHeader({
       </div>
 
       {(endMeta || actions) && (
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:flex-wrap lg:justify-end">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:flex-wrap lg:shrink-0 lg:flex-nowrap lg:justify-end">
           {endMeta && (
             <div className="flex items-center">{endMeta}</div>
           )}
           {actions && (
-            <div className="flex flex-wrap items-center gap-2">{actions}</div>
+            <div className="flex flex-wrap items-center gap-2 lg:flex-nowrap">{actions}</div>
           )}
         </div>
       )}

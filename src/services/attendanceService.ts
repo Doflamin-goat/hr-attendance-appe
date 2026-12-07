@@ -1,6 +1,7 @@
 import { supabase } from "../lib/supabase";
 import { formatOptionalReportedTime } from "../utils/exemptionForms";
 import { formatTime12Hour, sortUploadedAttendanceFiles } from "../utils/attendanceForms";
+import { operationError } from "../utils/operationFeedback";
 import type {
   AbsentRecord,
   Exemption,
@@ -106,60 +107,9 @@ export function createDeleteBatchId(): string {
   });
 }
 
-/**
- * Format any error thrown by Supabase (PostgrestError, AuthError, Storage
- * error) or by JavaScript into a single readable string. Supabase errors
- * are plain objects so `error instanceof Error` is `false`, which causes
- * naive catch blocks to drop the real message.
- *
- * Detects the "column does not exist" case (Postgres SQLSTATE 42703 /
- * PostgREST PGRST204) and tells the user that migration 003 still needs
- * to be applied.
- */
+/** Return safe, consistent feedback for attendance and Recycle Bin operations. */
 export function describeSupabaseError(error: unknown): string {
-  if (!error) return "Unknown error.";
-
-  if (typeof error === "string") return error;
-
-  if (error instanceof Error && error.message) return error.message;
-
-  if (typeof error === "object") {
-    const e = error as {
-      message?: string;
-      code?: string;
-      details?: string;
-      hint?: string;
-      status?: number;
-      error?: string;
-    };
-
-    const looksLikeMissingColumn =
-      e.code === "42703" ||
-      e.code === "PGRST204" ||
-      /column .* does not exist/i.test(e.message ?? "") ||
-      /column .* does not exist/i.test(e.details ?? "");
-
-    if (looksLikeMissingColumn) {
-      return `Database schema is missing required columns (${
-        e.message ?? "column does not exist"
-      }). Run supabase/migrations/003_attendance_soft_delete.sql and 004_recycle_bin_soft_hide.sql in the Supabase SQL editor, then refresh.`;
-    }
-
-    const pieces = [
-      e.message ?? e.error,
-      e.code ? `code: ${e.code}` : null,
-      e.details ? `details: ${e.details}` : null,
-      e.hint ? `hint: ${e.hint}` : null,
-    ].filter(Boolean);
-
-    if (pieces.length > 0) return pieces.join(" — ");
-  }
-
-  try {
-    return JSON.stringify(error);
-  } catch {
-    return String(error);
-  }
+  return operationError(error, "complete this attendance action");
 }
 
 async function getCurrentUserId(): Promise<string | null> {
@@ -341,6 +291,7 @@ export async function loadAttendanceData(workspace: Workspace) {
 
     const mappedRecord: GeneratedUndertime = {
       id: rowId(record.id),
+      workspace: record.workspace as Workspace,
       employeeId: record.employee_id == null ? undefined : String(record.employee_id),
       name: record.employee_name,
       date: toDisplayDate(record.work_date),
@@ -377,6 +328,7 @@ export async function loadAttendanceData(workspace: Workspace) {
     const linkedLate = (lateRecordsResult.data ?? []).find((late) => rowId(late.id) === rowId(item.late_record_id));
     return ({
     id: rowId(item.id),
+    workspace: item.workspace as Workspace,
     employeeId: item.employee_id == null ? undefined : String(item.employee_id),
     name: item.employee_name,
     date: toDisplayDate(item.work_date),
@@ -396,6 +348,7 @@ export async function loadAttendanceData(workspace: Workspace) {
 
   const absences: AbsentRecord[] = (absencesResult.data ?? []).map((item) => ({
     id: rowId(item.id),
+    workspace: item.workspace as Workspace,
     name: item.employee_name,
     date: toDisplayDate(item.work_date),
     reason: item.reason,
@@ -408,6 +361,7 @@ export async function loadAttendanceData(workspace: Workspace) {
     manualUndertimesResult.data ?? []
   ).map((item) => ({
     id: rowId(item.id),
+    workspace: item.workspace as Workspace,
     employeeId: item.employee_id == null ? undefined : String(item.employee_id),
     name: item.employee_name,
     date: toDisplayDate(item.work_date),
@@ -687,7 +641,7 @@ export async function loadCrossWorkspaceExemptionWorkflowData(workspace: Workspa
     })),
     exemptions: (exemptionResult.data ?? []).map((item) => {
       const linkedLate = (lateResult.data ?? []).find((late) => rowId(late.id) === rowId(item.late_record_id));
-      return { id: rowId(item.id), employeeId: item.employee_id == null ? undefined : rowId(item.employee_id), name: item.employee_name, date: toDisplayDate(item.work_date), reason: item.reason,
+      return { id: rowId(item.id), workspace: item.workspace as Workspace, employeeId: item.employee_id == null ? undefined : rowId(item.employee_id), name: item.employee_name, date: toDisplayDate(item.work_date), reason: item.reason,
         minutesLate: linkedLate?.minutes_late ?? item.minutes_late ?? undefined, lateTime: linkedLate?.time_in ?? undefined,
         time: formatOptionalReportedTime(item.reported_time), informed: normalizeTextList(item.informed_parties), approvalStatus: item.approval_status ?? "pending",
         lateRecordId: item.late_record_id == null ? undefined : rowId(item.late_record_id), reviewedBy: item.reviewed_by ?? undefined,
@@ -851,13 +805,13 @@ export async function loadCrossWorkspaceAbsences(workspace: Workspace): Promise<
   if (!supabase) throw new Error("Supabase is not configured.");
   const { data, error } = await supabase.from("absences").select("id, employee_id, employee_name, work_date, reason, informed_to, source_type").eq("workspace", workspace).eq("is_deleted", false).order("work_date", { ascending: false });
   if (error) throw error;
-  return (data ?? []).map((item) => ({ id: rowId(item.id), employeeId: item.employee_id == null ? undefined : String(item.employee_id), name: item.employee_name, date: toDisplayDate(item.work_date), reason: item.reason, informed: normalizeTextList(item.informed_to), sourceType: item.source_type === "system_generated" ? "system_generated" : "manual" }));
+  return (data ?? []).map((item) => ({ id: rowId(item.id), workspace, employeeId: item.employee_id == null ? undefined : String(item.employee_id), name: item.employee_name, date: toDisplayDate(item.work_date), reason: item.reason, informed: normalizeTextList(item.informed_to), sourceType: item.source_type === "system_generated" ? "system_generated" : "manual" }));
 }
 
 export async function loadMainDailyAttendance(): Promise<MainDailyAttendance[]> {
   if (!supabase) throw new Error("Supabase is not configured.");
   const [dailyResult, filesResult, sourcesResult] = await Promise.all([
-    supabase.from("main_daily_attendance").select("*").eq("workspace", "WAIS").eq("is_deleted", false).order("work_date", { ascending: false }),
+    supabase.from("main_daily_attendance").select("id, workspace, employee_id, employee_name, raw_name, device_no, work_date, first_in, biometric_first_in, first_in_source, manual_first_in_note, last_out, biometric_last_out, biometric_last_out_at, effective_last_out_at, service_event_id, checkout_source, manual_checkout_note, status, late_minutes, late_seconds, is_half_day, undertime_minutes, source_file_id, source_file_name, is_deleted").eq("workspace", "WAIS").eq("is_deleted", false).order("work_date", { ascending: false }),
     supabase.from("uploaded_files").select("id, file_name").eq("workspace", "WAIS").eq("is_deleted", false),
     supabase.from("main_attendance_sources").select("daily_attendance_id, source_file_id"),
   ]);

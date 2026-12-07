@@ -5,6 +5,7 @@ import { Button, Input, Select } from "../ui";
 import { EmployeeAvatar } from "./EmployeeAvatar";
 import { validateEmployeePhoto } from "../../services/employeeService";
 import { canonicalizeEmployeePhone, employeePhoneForEditor, prepareEmployeePhoneInput } from "../../utils/employeePhone";
+import { operationError } from "../../utils/operationFeedback";
 import type {
   Employee,
   EmployeeInput,
@@ -203,7 +204,7 @@ export function EmployeeFormModal({
 
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to save employee.");
+      setError(operationError(err, "save this employee"));
     } finally {
       setSubmitting(false);
     }

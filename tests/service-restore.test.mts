@@ -38,7 +38,7 @@ test("existing APP and WAIS status triggers provide attendance reconciliation", 
 
 test("cancelled result rows offer Restore and Delete; restore modal requires a target status", () => {
   assert.match(page, /event\.status === "cancelled" && <Button[^\n]+>Restore<\/Button>/);
-  assert.match(page, /\(canManage \|\| canAdminEditAuthorization\)[^\n]+>Edit<\/Button>/);
+  assert.match(page, /\(canManage \|\| \(canAdminEditAuthorization && event\.workspace === "APP"\)\)[^\n]+>Edit<\/Button>/);
   assert.match(page, /canManage && event\.status !== "cancelled"[^\n]+>Cancel<\/Button>/);
   assert.match(page, /title="Restore Service"/);
   assert.match(page, /<option value="in_service">In Service<\/option><option value="completed">Completed<\/option>/);

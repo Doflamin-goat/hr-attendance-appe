@@ -1,9 +1,9 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
-import { useAuth } from "./AuthContext";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { PreferencesContext } from "./PreferencesContextValue";
+import { useAuth } from "./useAuth";
 import { defaultPreferences, preferenceKey, readPreferences, type Preferences } from "../utils/preferences";
 export type { Preferences } from "../utils/preferences";
-type Value = { preferences: Preferences; update: (patch: Partial<Preferences>) => void; reset: () => void };
-const Context = createContext<Value | null>(null);
+export type Value = { preferences: Preferences; update: (patch: Partial<Preferences>) => void; reset: () => void };
 export function PreferencesProvider({ children }: { children: ReactNode }) {
   const { user } = useAuth();
   const id = user?.id ?? null;
@@ -19,6 +19,5 @@ function AccountPreferences({ id, children }: { id: string | null; children: Rea
   }, [id, preferences]);
   const reset = useCallback(() => update(defaultPreferences), [update]);
   const value = useMemo(() => ({ preferences, update, reset }), [preferences, update, reset]);
-  return <Context.Provider value={value}>{children}</Context.Provider>;
+  return <PreferencesContext.Provider value={value}>{children}</PreferencesContext.Provider>;
 }
-export function usePreferences() { const value = useContext(Context); if (!value) throw new Error("PreferencesProvider is missing"); return value; }

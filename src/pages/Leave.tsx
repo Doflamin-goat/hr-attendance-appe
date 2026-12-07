@@ -2,13 +2,14 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { CalendarDays, Plus } from "lucide-react";
 import { LeaveRegistry } from "../components/leave/LeaveRegistry";
 import { AlertMessage, Button, Card, Input, PageHeader, SearchableCombobox, SectionHeader, Select, Textarea } from "../components/ui";
-import { useEmployees } from "../context/EmployeesContext";
-import { useAuth } from "../context/AuthContext";
+import { useEmployees } from "../context/useEmployees";
+import { useAuth } from "../context/useAuth";
 import { listEmployeeLeaveAdjustments, listEmployeeVLEntitlements, listLeaveHistoryRequests, listLeaveRequests, submitLeaveRequest, type EmployeeLeaveAdjustment, type EmployeeVLEntitlement, type LeaveRequest, type LeaveType } from "../services/leaveService";
 import { calculateLeaveDuration, formatLeaveRequestDuration, leaveBucketTotals, leaveDurationToNormalizedUnits } from "../utils/leaveRules";
 import { informedPeopleForScope } from "../utils/informedPeople";
 import { InformedPersonChips } from "../components/attendance/InformedPersonChips";
 import { ServiceModal } from "../components/ServiceModal";
+import { operationError } from "../utils/operationFeedback";
 
 export function Leave() {
   const { workspace, hrScope } = useAuth();
@@ -50,8 +51,9 @@ export function Leave() {
     if (form.leaveType === "VL" && vlEntitlementsUnavailable) {
       setFeedback({ type: "error", message: "VL entitlement data is unavailable. Try again after it loads." }); return;
     }
-    if (requests.some((item) => item.employeeId === form.employeeId && item.leaveDate === form.date && (item.status === "pending" || item.status === "approved"))) {
-      setFeedback({ type: "error", message: "An active leave request already exists for this employee on this date." }); return;
+    const existingLeave = requests.find((item) => item.employeeId === form.employeeId && item.leaveDate === form.date && (item.status === "pending" || item.status === "approved"));
+    if (existingLeave) {
+      setFeedback({ type: "error", message: `A ${existingLeave.status} ${existingLeave.leaveType} Leave already exists for ${form.date}. Review that request before submitting another.` }); return;
     }
     const requestYear = Number(form.date.slice(0, 4));
     const employeeRequests = requests.filter((item) => item.employeeId === form.employeeId && item.leaveDate.startsWith(String(requestYear)));
@@ -75,7 +77,7 @@ export function Leave() {
       // The existing RPC uses the same Absence message for Absence and Half-Day conflicts.
       const type = /Existing Absence conflicts with this Leave/i.test(message) ? "Attendance" : /Existing Half-Day conflicts with this Leave/i.test(message) ? "Half-Day" : null;
       if (type) setAbsenceConflict(type);
-      else setFeedback({ type: "error", message });
+      else setFeedback({ type: "error", message: operationError(error, "submit this Leave request") });
     }
   };
 

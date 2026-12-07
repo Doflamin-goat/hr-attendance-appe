@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { CheckCircle2, ClipboardCheck, Search } from "lucide-react";
-import { useAttendance } from "../context/AttendanceContext";
+import { useAttendance } from "../context/useAttendance";
 import {
   describeReviewExemptionError,
   loadCrossWorkspaceExemptionWorkflowData,
@@ -10,11 +10,14 @@ import {
 import { AlertMessage, Badge, Button, Card, EmptyState, Input, PageHeader, SectionHeader } from "../components/ui";
 import { AdminLeaveApprovals } from "../components/leave/AdminLeaveApprovals";
 import { EmployeeAvatar } from "../components/employees/EmployeeAvatar";
-import { useAuth } from "../context/AuthContext";
+import { useAuth } from "../context/useAuth";
 import { ExemptionPictureGallery } from "../components/exemptions/ExemptionPictureGallery";
+import { AdminOfficeFilter } from "../components/ui/AdminOfficeFilter";
+import { activeAdminOffices } from "../components/ui/activeAdminOffices";
 
 export function AdminApprovals() {
-  const { workspace, hrScope } = useAuth();
+  const { workspace, adminWorkspaces, adminOffice } = useAuth();
+  const offices = activeAdminOffices(adminWorkspaces, adminOffice);
   const [activeCategory, setActiveCategory] = useState<"exemptions" | "leave">("exemptions");
   const { refreshAttendanceData } = useAttendance();
   const [exemptions, setExemptions] = useState<Awaited<ReturnType<typeof loadCrossWorkspaceExemptionWorkflowData>>["exemptions"]>([]);
@@ -31,11 +34,12 @@ export function AdminApprovals() {
 
   const refreshApprovals = useCallback(async () => {
     if (!workspace) return;
-    const workflow = await loadCrossWorkspaceExemptionWorkflowData(workspace);
-    setExemptions(workflow.exemptions);
-    try { setPictureMap(await loadExemptionPictures(workspace)); }
-    catch { setPictureMap(new Map()); }
-  }, [workspace]);
+    const scopes = activeAdminOffices(adminWorkspaces, adminOffice);
+    const results = await Promise.all(scopes.map((office) => loadCrossWorkspaceExemptionWorkflowData(office)));
+    setExemptions(results.flatMap((result) => result.exemptions));
+    const pictures = await Promise.all(scopes.map((office) => loadExemptionPictures(office).catch(() => new Map())));
+    setPictureMap(new Map(pictures.flatMap((map) => [...map])));
+  }, [workspace, adminWorkspaces, adminOffice]);
   useEffect(() => { void refreshApprovals(); }, [refreshApprovals]);
 
   const review = async (id: string, status: "approved" | "declined") => {
@@ -88,11 +92,11 @@ export function AdminApprovals() {
     <div className="space-y-6">
       <PageHeader
         title="Approvals"
-        description={`Review exemption and leave requests for ${hrScope === "MAIN" ? "Main Office" : "ITC Plant"}.`}
-        actions={<div className="inline-flex rounded-lg bg-slate-100 p-1">
-          <button type="button" onClick={() => setActiveCategory("exemptions")} className={`rounded-md px-3 py-1.5 text-sm font-medium ${activeCategory === "exemptions" ? "bg-white text-slate-900 shadow-sm" : "text-slate-500"}`}>Exemptions</button>
-          <button type="button" onClick={() => setActiveCategory("leave")} className={`rounded-md px-3 py-1.5 text-sm font-medium ${activeCategory === "leave" ? "bg-white text-slate-900 shadow-sm" : "text-slate-500"}`}>Leave</button>
-        </div>}
+        description={`Review exemption and leave requests for ${offices.length > 1 ? "all HR offices" : offices[0] === "WAIS" ? "Main Office" : "ITC Plant"}.`}
+        actions={<div className="flex items-center gap-2"><AdminOfficeFilter /><div className="inline-flex h-8 shrink-0 items-center rounded-lg bg-slate-100 p-0.5">
+          <button type="button" onClick={() => setActiveCategory("exemptions")} className={`h-7 rounded-md px-3 text-xs font-medium ${activeCategory === "exemptions" ? "bg-white text-slate-900 shadow-sm" : "text-slate-500"}`}>Exemptions</button>
+          <button type="button" onClick={() => setActiveCategory("leave")} className={`h-7 rounded-md px-3 text-xs font-medium ${activeCategory === "leave" ? "bg-white text-slate-900 shadow-sm" : "text-slate-500"}`}>Leave</button>
+        </div></div>}
       />
 
       {activeCategory === "leave" ? <AdminLeaveApprovals /> : <>
@@ -109,7 +113,7 @@ export function AdminApprovals() {
                 return (
                   <li key={item.id} className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
                     <div className="flex flex-wrap items-center justify-between gap-3">
-                      <div className="flex min-w-0 items-center gap-2"><EmployeeAvatar name={item.name} size="sm" /><p className="truncate font-semibold text-slate-900">{item.name}</p></div>
+                      <div className="flex min-w-0 items-center gap-2"><EmployeeAvatar name={item.name} size="sm" /><p className="truncate font-semibold text-slate-900">{item.name}</p><Badge tone="neutral">{item.workspace === "WAIS" ? "Main Office" : "ITC Plant"}</Badge></div>
                       <Badge tone="warning">Pending</Badge>
                     </div>
                     <div className="mt-3 grid gap-x-6 gap-y-2 text-sm sm:grid-cols-2">
@@ -143,7 +147,7 @@ export function AdminApprovals() {
               {filteredHistory.map((item) => (
                 <li key={item.id} className="rounded-xl border border-slate-200 bg-white p-4 text-sm">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2"><EmployeeAvatar name={item.name} size="sm" /><p className="font-semibold text-slate-900">{item.name}</p></div>
+                    <div className="flex items-center gap-2"><EmployeeAvatar name={item.name} size="sm" /><p className="font-semibold text-slate-900">{item.name}</p><Badge tone="neutral">{item.workspace === "WAIS" ? "Main Office" : "ITC Plant"}</Badge></div>
                     <Badge tone={item.approvalStatus === "approved" ? "success" : "danger"}>{item.approvalStatus === "approved" ? "Approved" : "Declined"}</Badge>
                   </div>
                   <div className="mt-3 grid gap-x-6 gap-y-2 text-slate-700 sm:grid-cols-2">
